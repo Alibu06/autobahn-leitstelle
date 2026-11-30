@@ -46,6 +46,7 @@ function camScene(cam, W, H, o) {
   const kmAt = (z) => cam.km + sgn * z / 1000;
   const kmC = (km) => clamp(km, 0.01, 39.99);
   const nAt = (dir, km) => G.cells[dir][cellOf(dir, kmC(km))].lanes;
+  const xLf = (dir, lf, n) => { const xr = 1.875 + (n - 1) * 3.75; const v = lf <= n - 1 ? 1.875 + lf * 3.75 : xr + (n * 3.75 + 1.5 - xr) * (lf - (n - 1)) / (3 - (n - 1)); return dir === dv ? v : -5.2 - (v); };
   const xOf = (dir, lane, n) => dir === dv ? (lane === 3 ? n * 3.75 + 1.5 : 1.875 + lane * 3.75) : (lane === 3 ? -5.2 - n * 3.75 - 1.5 : -5.2 - 1.875 - lane * 3.75);
   const C = (night, day) => mixC(night, day, Ld);
   const blink = Math.floor(now / 420) % 2 === 0, blinkF = Math.floor(now / 240) % 2 === 0;
@@ -280,13 +281,13 @@ function camScene(cam, W, H, o) {
   // Verkehr: eigene Richtung (Rückansicht)
   for (const c of carsInRange(dv, kmAt(Z0), kmAt(Z1))) {
     const z = zOf(c.km), n = nAt(dv, c.km);
-    const x = xOf(dv, c.lane, n) + (c.lane === 3 ? 0 : c.shift * 3.75) + (hash1(c.id) - 0.5) * 0.5;
+    const x = xLf(dv, c.lf, n) + (hash1(c.id) - 0.5) * 0.5;
     add(z, () => rear(x, z, { truck: c.truck, col: c.truck ? C('#59606b', '#9099a3') : c.col, brake: c.brake }));
   }
   // Gegenverkehr (Frontansicht)
   if (!tunnel) for (const c of carsInRange(1 - dv, kmAt(Z0), kmAt(Z1))) {
     const z = zOf(c.km), n = nAt(1 - dv, c.km);
-    add(z, () => front(xOf(1 - dv, c.lane, n) - (c.lane === 3 ? 0 : c.shift * 3.75) + (hash1(c.id) - 0.5) * 0.5, z, { truck: c.truck, col: c.col }));
+    add(z, () => front(xLf(1 - dv, c.lf, n) + (hash1(c.id) - 0.5) * 0.5, z, { truck: c.truck, col: c.col }));
   }
   // Schilderbrücken
   for (const g of G.gantries) {

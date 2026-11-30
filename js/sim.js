@@ -298,6 +298,7 @@ function stepTraffic(dtH, warmup) {
       const c = cells[j];
       c.k = Math.max(0, c.k + (inflow[j] - outflow[j]) * dtH);
       c.q = outflow[j];
+      c.qin = inflow[j];
       const v = c.k > 0.5 ? Math.min(c.vf, outflow[j] / c.k) : c.vf;
       c.v = v;
       if (!warmup) {

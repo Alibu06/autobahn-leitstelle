@@ -3,7 +3,7 @@
 
 const MAP = {
   mode: 'geo', center: 18, span: 1.2, cv: null, ctx: null, W: 1200, H: 380, dpr: 1, hits: [], hover: null, mouse: null,
-  phase: [[], []], bg: null, lastReal: 0, drag: null, geo: null, spans: [0.6, 1.2, 2.5, 5],
+  cum: null, cumG: null, bg: null, lastReal: 0, drag: null, geo: null, spans: [0.6, 1.2, 2.5, 5],
 };
 const FONT = 'Inter,Segoe UI,system-ui,sans-serif', MONO = 'JetBrains Mono,SF Mono,Menlo,monospace';
 
@@ -13,71 +13,101 @@ function hash2(a, b) { return hash1(a * 57.3 + b * 13.7); }
 const CAR_COLS = ['#c9ced6', '#5c6b80', '#8b2f2f', '#2f4a6b', '#d9d2c3', '#3d3d45', '#9aa3ae', '#1f2a36', '#6b5a3a', '#e8e8e8'];
 
 // ---------- Verkehr als Einzelfahrzeuge (aus dem Zellmodell abgeleitet) ----------
-function mapInitPhases() { for (let d = 0; d < 2; d++) for (let j = 0; j < 40; j++) MAP.phase[d][j] = [hash2(d, j) * 500, hash2(j, d + 3) * 500, hash2(j + 7, d) * 500, hash2(j, d + 9) * 500]; }
+// ---------- Einzelne Autos aus dem Zellmodell (Summenkurven nach Newell) ----------
+// Je Richtung zählt C[b], wie viele Autos die Zellgrenze b schon passiert haben. Ein Auto mit
+// Nummer n steht dort, wo die Summenkurve den Wert n hat. So fährt jedes Auto stetig über alle
+// Kilometergrenzen weiter, statt je Kilometer neu verteilt zu werden.
+function mapInitPhases() { MAP.cum = null; }
+function mapCumInit() {
+  MAP.cum = [0, 1].map((d) => { const C = new Float64Array(41); C[40] = 1000 + d * 7; for (let b = 39; b >= 0; b--) C[b] = C[b + 1] + G.cells[d][b].k; return C; });
+  MAP.cumG = G;
+}
 function mapAdvance(dtS) {
   if (!G) return;
-  for (let d = 0; d < 2; d++) for (let j = 0; j < 40; j++) {
-    const c = G.cells[d][j];
-    const v = c.k > 0.5 ? c.v : c.vf;
-    for (let l = 0; l < 4; l++) MAP.phase[d][j][l] = (MAP.phase[d][j][l] + v / 3.6 * dtS * (l === 3 ? 0.85 : 1 - l * 0.04)) % 1e6;
+  if (!MAP.cum || MAP.cumG !== G) mapCumInit();
+  const dtH = dtS / 3600, a = 1 - Math.exp(-dtS / 1.5);
+  for (let d = 0; d < 2; d++) {
+    const C = MAP.cum[d], cells = G.cells[d];
+    for (let b = 0; b < 40; b++) C[b] += (cells[b].qin != null ? cells[b].qin : cells[b].q) * dtH;
+    C[40] += cells[39].q * dtH;
+    // sanft an die Dichte der Simulation angleichen (vom Streckenende her verankert)
+    let tgt = C[40], maxErr = 0;
+    const T = new Float64Array(41); T[40] = tgt;
+    for (let b = 39; b >= 0; b--) { T[b] = T[b + 1] + cells[b].k; maxErr = Math.max(maxErr, Math.abs(T[b] - C[b])); }
+    if (maxErr > 60) { for (let b = 0; b < 40; b++) C[b] = T[b]; continue; }
+    for (let b = 0; b < 40; b++) C[b] += a * (T[b] - C[b]);
   }
 }
-// liefert Fahrzeuge zwischen k0 und k1 (km) für Richtung d
-function carsInRange(d, k0, k1) {
-  const out = [];
-  const lo = Math.max(0, Math.floor(Math.min(k0, k1) - 0.5)), hi = Math.min(39, Math.floor(Math.max(k0, k1) + 0.5));
-  // punktförmige Hindernisse (Unfall, Panne, Gegenstand …): davor einfädeln, danach zurückwechseln
-  const points = G.incidents.filter((i) => !i.ended && i.d === d && !i.range && i.blocks && i.blocks.length);
-  const freeLane = (j, l, blocks) => {
-    const c = G.cells[d][j];
-    let best = null;
-    for (let t = 0; t < c.lanes; t++) if (!blocks.includes(t) && !c.blocked.includes(t) && (best == null || Math.abs(t - l) < Math.abs(best - l) || (Math.abs(t - l) === Math.abs(best - l) && t < best))) best = t;
-    return best;
-  };
-  for (let km = lo; km <= hi; km++) {
-    const j = cellOf(d, km + 0.5), c = G.cells[d][j];
-    const kl = c.k / Math.max(0.85, c.lanes + (c.tsf && !c.tsfBlocked ? 0.85 : 0));
-    const startKm = d === 0 ? j : 40 - j;
-    const lanesHere = [...Array(c.lanes).keys()];
-    if (c.tsf && !c.tsfBlocked) lanesHere.push(3);
-    for (const l of lanesHere) {
-      const blocked = c.blocked.includes(l);
-      let stopAt = null, merge = false;
-      if (blocked) {
-        const inc = G.incidents.find((i) => !i.ended && i.d === d && i.blocks.includes(l) && (i.range ? (km + 0.5 > Math.min(i.range[0], i.range[1]) && km + 0.5 < Math.max(i.range[0], i.range[1])) : cellOf(d, i.km) === j));
-        if (inc && !inc.range && freeLane(j, l, inc.blocks) != null) merge = true;
-        else if (inc) stopAt = inc.range ? (d === 0 ? Math.min(inc.range[0], inc.range[1]) : Math.max(inc.range[0], inc.range[1])) : inc.km;
-        else { const gid = STATIC.zoneOf[d][j]; const g = gid ? gantryById(gid) : null; stopAt = g && cellOf(d, g.km + (d === 0 ? 0.001 : -0.001)) === j ? g.km : startKm; }
-      }
-      const dens = blocked && !merge ? Math.min(140, kl * 1.4 + 20) : kl;
-      if (dens < 0.25) continue;
-      const sp = 1000 / dens;
-      const ph = MAP.phase[d][j][l];
-      const base = Math.floor(ph / sp);
-      const off = ph - base * sp;
-      for (let i = 0; off + i * sp < 1000; i++) {
-        const id = base - i;
-        let x = off + i * sp + (hash2(id, j * 4 + l) - 0.5) * sp * 0.4;
-        if (x < 0 || x >= 1000) continue;
-        const kmPos = d === 0 ? startKm + x / 1000 : startKm - x / 1000;
-        if (stopAt != null && ahead(d, kmPos, stopAt) < 0.02) continue;
-        const h = hash2(id, l + j * 11 + d * 500);
-        let shift = 0, brake = c.v < 45 || (stopAt != null && ahead(d, kmPos, stopAt) < 0.25);
-        if (l !== 3) for (const inc of points) {
-          if (!inc.blocks.includes(l)) continue;
-          const dist = ahead(d, kmPos, inc.km); // >0: Hindernis liegt noch voraus
-          if (dist > 0.32 || dist < -0.4) continue;
-          const t = freeLane(cellOf(d, inc.km), l, inc.blocks);
-          if (t == null) continue;
-          const f = dist > 0 ? clamp((0.3 - dist) / 0.22, 0, 1) : clamp(1 - (-dist - 0.06) / 0.3, 0, 1);
-          if (Math.abs((t - l) * f) > Math.abs(shift)) shift = (t - l) * f;
-          if (dist > 0 && f > 0) brake = brake || dist < 0.12;
-        }
-        out.push({ km: kmPos, lane: l, shift, truck: l >= 1 && h < (l === 2 ? 0.24 : 0.08), col: CAR_COLS[Math.floor(hash2(id, 3 + l) * CAR_COLS.length)], brake, id: id * 7 + l });
-      }
+// Fahrstreifen-Verfügbarkeit je 25 m: wohin fährt ein Auto, das eigentlich Streifen L nimmt?
+function laneMap(d) {
+  const T = new Int8Array(1600 * 4), dev = new Uint8Array(1600);
+  const sg = d === 0 ? 1 : -1;
+  const incs = G.incidents.filter((i) => !i.ended && i.d === d && i.blocks && i.blocks.length);
+  for (let s = 0; s < 1600; s++) {
+    const km = s * 0.025 + 0.0125;
+    const j = cellOf(d, km), c = G.cells[d][j];
+    const n = c.lanes, tsfOk = c.tsf && !c.tsfBlocked;
+    const blk = new Set();
+    const gid = STATIC.zoneOf[d][j], g = gid ? gantryById(gid) : null;
+    if (g && (cellOf(d, g.km + sg * 0.001) !== j || ahead(d, g.km, km) >= 0)) g.closed.forEach((x, l) => { if (x && g.defect !== l) blk.add(l); });
+    for (const i of incs) {
+      if (i.range) { if (km > Math.min(i.range[0], i.range[1]) && km < Math.max(i.range[0], i.range[1])) i.blocks.forEach((l) => blk.add(l)); }
+      else { const a = ahead(d, i.km, km); if (a > -0.12 && a < 0.035) i.blocks.forEach((l) => blk.add(l)); }
+    }
+    const free = [];
+    for (let l = 0; l < n; l++) if (!blk.has(l)) free.push(l);
+    if (tsfOk) free.push(3);
+    for (let L = 0; L < 4; L++) {
+      let want = L === 3 ? (tsfOk ? 3 : n - 1) : Math.min(L, n - 1);
+      if (!free.includes(want) && free.length) { let best = free[0]; for (const f of free) { const df = Math.abs((f === 3 ? n : f) - want), db = Math.abs((best === 3 ? n : best) - want); if (df < db || (df === db && f < best)) best = f; } want = best; }
+      T[s * 4 + L] = want;
+      if (want !== L) dev[s] = 1;
     }
   }
-  return out.filter((c) => c.km >= Math.min(k0, k1) && c.km <= Math.max(k0, k1));
+  return { T, dev };
+}
+function carsInRange(d, k0, k1) {
+  if (!MAP.cum || MAP.cumG !== G) mapCumInit();
+  const out = [];
+  const lo = Math.min(k0, k1), hi = Math.max(k0, k1);
+  const C = MAP.cum[d], cells = G.cells[d];
+  const LM = laneMap(d);
+  const slot = (km) => clamp(Math.floor(km / 0.025), 0, 1599);
+  const sg = d === 0 ? 1 : -1;
+  for (let j = 0; j < 40; j++) {
+    const entry = d === 0 ? j : 40 - j, exit = entry + sg;
+    if (Math.max(entry, exit) < lo - 0.01 || Math.min(entry, exit) > hi + 0.01) continue;
+    const top = C[j], bot = C[j + 1], cnt = top - bot;
+    if (cnt <= 0.05) continue;
+    const c = cells[j];
+    for (let n = Math.floor(top); n > bot; n--) {
+      const f = (top - n) / cnt; // 0 = Einfahrt, 1 = Ausfahrt der Zelle
+      const km = entry + sg * f;
+      if (km < lo || km > hi) continue;
+      const h = hash1(n * 0.618 + d * 91.7), h2 = hash1(n * 1.37 + 5.1 + d);
+      const truck = h2 < 0.17;
+      const tsfOk = c.tsf && !c.tsfBlocked;
+      let L = truck ? (h < 0.85 ? 2 : 1) : tsfOk && h < 0.2 ? 3 : h < 0.36 ? 0 : h < 0.72 ? 1 : 2;
+      const s0 = slot(km);
+      const Lnat = L === 3 ? (tsfOk ? 3 : 2) : L;
+      let lf = LM.T[s0 * 4 + L];
+      // vorausschauend einfädeln (300 m vorher) und danach wieder zurück
+      let best = 0, bestW = 0;
+      for (let o = -0.375; o <= 0.3; o += 0.025) {
+        const s = slot(km + sg * o);
+        if (!LM.dev[s]) continue;
+        const t = LM.T[s * 4 + L];
+        const tv = (t === 3 ? 3 : t) - Lnat;
+        if (!tv) continue;
+        const w = o >= 0 ? clamp((0.3 - o) / 0.22, 0, 1) : clamp(1 - (-o - 0.05) / 0.3, 0, 1);
+        if (w * Math.abs(tv) > bestW * Math.abs(best)) { best = tv; bestW = w; }
+      }
+      lf = Lnat + best * bestW;
+      const lane = Math.round(lf) === 3 && lf > 2.5 ? 3 : clamp(Math.round(lf), 0, 2);
+      out.push({ km, lane, lf, shift: lane === 3 ? 0 : lf - lane, truck, col: CAR_COLS[Math.floor(hash2(n, 3) * CAR_COLS.length)], brake: c.v < 45 || (bestW > 0.05 && bestW < 0.98), id: n + d * 1e6 });
+    }
+  }
+  return out;
 }
 
 // Fahrbahnzustand für Darstellung: 0..1 Schneedecke, nass, glatt, gestreut
@@ -529,7 +559,7 @@ function drawTop(ctx, now) {
   for (const d of [0, 1]) {
     const dir = d === 0 ? 1 : -1;
     for (const c of carsInRange(d, k0 - 0.05, k1 + 0.05)) {
-      const cx = x(c.km), cy = (c.lane === 3 ? Lo.shY(d) : Lo.laneY(d, c.lane + c.shift)) + (hash1(c.id) - 0.5) * lane * 0.12;
+      const cx = x(c.km), cy = (c.lf <= 2 ? Lo.laneY(d, c.lf) : Lo.laneY(d, 2) + (Lo.shY(d) - Lo.laneY(d, 2)) * (c.lf - 2)) + (hash1(c.id) - 0.5) * lane * 0.12;
       const L = c.truck ? carL * 2.6 : carL, Wd = c.truck ? carW * 1.12 : carW;
       drawCar(ctx, cx, cy, L, Wd, dir, c.truck ? '#8f98a4' : c.col, c.brake, light, c.truck);
     }
