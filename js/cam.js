@@ -280,13 +280,13 @@ function camScene(cam, W, H, o) {
   // Verkehr: eigene Richtung (Rückansicht)
   for (const c of carsInRange(dv, kmAt(Z0), kmAt(Z1))) {
     const z = zOf(c.km), n = nAt(dv, c.km);
-    const x = xOf(dv, c.lane, n) + (hash1(c.id) - 0.5) * 0.5;
+    const x = xOf(dv, c.lane, n) + (c.lane === 3 ? 0 : c.shift * 3.75) + (hash1(c.id) - 0.5) * 0.5;
     add(z, () => rear(x, z, { truck: c.truck, col: c.truck ? C('#59606b', '#9099a3') : c.col, brake: c.brake }));
   }
   // Gegenverkehr (Frontansicht)
   if (!tunnel) for (const c of carsInRange(1 - dv, kmAt(Z0), kmAt(Z1))) {
     const z = zOf(c.km), n = nAt(1 - dv, c.km);
-    add(z, () => front(xOf(1 - dv, c.lane, n) + (hash1(c.id) - 0.5) * 0.5, z, { truck: c.truck, col: c.col }));
+    add(z, () => front(xOf(1 - dv, c.lane, n) - (c.lane === 3 ? 0 : c.shift * 3.75) + (hash1(c.id) - 0.5) * 0.5, z, { truck: c.truck, col: c.col }));
   }
   // Schilderbrücken
   for (const g of G.gantries) {

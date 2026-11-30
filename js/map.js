@@ -25,25 +25,31 @@ function mapAdvance(dtS) {
 // liefert Fahrzeuge zwischen k0 und k1 (km) für Richtung d
 function carsInRange(d, k0, k1) {
   const out = [];
-  const lo = Math.max(0, Math.floor(Math.min(k0, k1))), hi = Math.min(39, Math.floor(Math.max(k0, k1)));
+  const lo = Math.max(0, Math.floor(Math.min(k0, k1) - 0.5)), hi = Math.min(39, Math.floor(Math.max(k0, k1) + 0.5));
+  // punktförmige Hindernisse (Unfall, Panne, Gegenstand …): davor einfädeln, danach zurückwechseln
+  const points = G.incidents.filter((i) => !i.ended && i.d === d && !i.range && i.blocks && i.blocks.length);
+  const freeLane = (j, l, blocks) => {
+    const c = G.cells[d][j];
+    let best = null;
+    for (let t = 0; t < c.lanes; t++) if (!blocks.includes(t) && !c.blocked.includes(t) && (best == null || Math.abs(t - l) < Math.abs(best - l) || (Math.abs(t - l) === Math.abs(best - l) && t < best))) best = t;
+    return best;
+  };
   for (let km = lo; km <= hi; km++) {
     const j = cellOf(d, km + 0.5), c = G.cells[d][j];
-    const effL = c.open + (c.tsf && !c.tsfBlocked ? 0.85 : 0);
     const kl = c.k / Math.max(0.85, c.lanes + (c.tsf && !c.tsfBlocked ? 0.85 : 0));
     const startKm = d === 0 ? j : 40 - j;
-    const brake = c.v < 45;
     const lanesHere = [...Array(c.lanes).keys()];
     if (c.tsf && !c.tsfBlocked) lanesHere.push(3);
     for (const l of lanesHere) {
       const blocked = c.blocked.includes(l);
-      // wo ist die Sperrung? Ereignis in diesem Abschnitt oder Schilderbrücke
-      let stopAt = null;
+      let stopAt = null, merge = false;
       if (blocked) {
         const inc = G.incidents.find((i) => !i.ended && i.d === d && i.blocks.includes(l) && (i.range ? (km + 0.5 > Math.min(i.range[0], i.range[1]) && km + 0.5 < Math.max(i.range[0], i.range[1])) : cellOf(d, i.km) === j));
-        if (inc) stopAt = inc.range ? (d === 0 ? Math.min(inc.range[0], inc.range[1]) : Math.max(inc.range[0], inc.range[1])) : inc.km;
+        if (inc && !inc.range && freeLane(j, l, inc.blocks) != null) merge = true;
+        else if (inc) stopAt = inc.range ? (d === 0 ? Math.min(inc.range[0], inc.range[1]) : Math.max(inc.range[0], inc.range[1])) : inc.km;
         else { const gid = STATIC.zoneOf[d][j]; const g = gid ? gantryById(gid) : null; stopAt = g && cellOf(d, g.km + (d === 0 ? 0.001 : -0.001)) === j ? g.km : startKm; }
       }
-      const dens = blocked ? Math.min(140, kl * 1.4 + 20) : kl;
+      const dens = blocked && !merge ? Math.min(140, kl * 1.4 + 20) : kl;
       if (dens < 0.25) continue;
       const sp = 1000 / dens;
       const ph = MAP.phase[d][j][l];
@@ -56,7 +62,18 @@ function carsInRange(d, k0, k1) {
         const kmPos = d === 0 ? startKm + x / 1000 : startKm - x / 1000;
         if (stopAt != null && ahead(d, kmPos, stopAt) < 0.02) continue;
         const h = hash2(id, l + j * 11 + d * 500);
-        out.push({ km: kmPos, lane: l, truck: l >= 1 && h < (l === 2 ? 0.24 : 0.08), col: CAR_COLS[Math.floor(hash2(id, 3 + l) * CAR_COLS.length)], brake: brake || (stopAt != null && ahead(d, kmPos, stopAt) < 0.25), id: id * 7 + l });
+        let shift = 0, brake = c.v < 45 || (stopAt != null && ahead(d, kmPos, stopAt) < 0.25);
+        if (l !== 3) for (const inc of points) {
+          if (!inc.blocks.includes(l)) continue;
+          const dist = ahead(d, kmPos, inc.km); // >0: Hindernis liegt noch voraus
+          if (dist > 0.32 || dist < -0.4) continue;
+          const t = freeLane(cellOf(d, inc.km), l, inc.blocks);
+          if (t == null) continue;
+          const f = dist > 0 ? clamp((0.3 - dist) / 0.22, 0, 1) : clamp(1 - (-dist - 0.06) / 0.3, 0, 1);
+          if (Math.abs((t - l) * f) > Math.abs(shift)) shift = (t - l) * f;
+          if (dist > 0 && f > 0) brake = brake || dist < 0.12;
+        }
+        out.push({ km: kmPos, lane: l, shift, truck: l >= 1 && h < (l === 2 ? 0.24 : 0.08), col: CAR_COLS[Math.floor(hash2(id, 3 + l) * CAR_COLS.length)], brake, id: id * 7 + l });
       }
     }
   }
@@ -512,7 +529,7 @@ function drawTop(ctx, now) {
   for (const d of [0, 1]) {
     const dir = d === 0 ? 1 : -1;
     for (const c of carsInRange(d, k0 - 0.05, k1 + 0.05)) {
-      const cx = x(c.km), cy = laneYOf(Lo, d, c.lane) + (hash1(c.id) - 0.5) * lane * 0.12;
+      const cx = x(c.km), cy = (c.lane === 3 ? Lo.shY(d) : Lo.laneY(d, c.lane + c.shift)) + (hash1(c.id) - 0.5) * lane * 0.12;
       const L = c.truck ? carL * 2.6 : carL, Wd = c.truck ? carW * 1.12 : carW;
       drawCar(ctx, cx, cy, L, Wd, dir, c.truck ? '#8f98a4' : c.col, c.brake, light, c.truck);
     }
