@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Autobahn-Leitstelle A 77</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="brand"><span class="shield">A 77</span><div><b>Autobahn-Leitstelle</b><small>Verkehrszentrale &amp; Autobahnmeisterei</small></div></div>
+    <div id="clock"></div>
+    <div id="weather"></div>
+    <div id="speed" class="row"></div>
+    <div id="stats"></div>
+    <div class="tools">
+      <button data-act="save" title="Speichern">💾</button>
+      <button id="soundbtn" data-act="sound" title="Ton an/aus">🔊</button>
+      <button data-act="help" title="Hilfe">?</button>
+      <button data-act="menu" title="Hauptmenü">☰</button>
+    </div>
+  </header>
+
+  <div id="mapwrap"><canvas id="map"></canvas><div id="tooltip"></div></div>
+
+  <main id="panels">
+    <section id="col-events">
+      <div id="evtabs" class="tabs"></div>
+      <div id="eventlist"></div>
+    </section>
+    <section id="col-detail">
+      <div id="detail"></div>
+    </section>
+    <section id="col-side">
+      <h2>Fuhrpark Meisterei</h2>
+      <div id="fleet"></div>
+      <h2>Tunnel &amp; Umleitungen</h2>
+      <div id="infra"></div>
+      <div id="logtabs" class="tabs"></div>
+      <div id="log"></div>
+    </section>
+  </main>
+</div>
+
+<div id="flash"></div>
+
+<div id="start" class="overlay hidden">
+  <div class="card">
+    <div class="brand big"><span class="shield">A 77</span><div><b>Autobahn-Leitstelle</b><small>Verkehrszentrale &amp; Autobahnmeisterei</small></div></div>
+    <p>Du betreust 40 Kilometer der A 77 zwischen Südheim und Nordstadt: mit dem Autobahnkreuz Lindenfeld, dem Tunnel Haldenberg und der Dauerbaustelle Feldkirch.
+      Schalte die Schilderbrücken, sende Verkehrsmeldungen, aktiviere Umleitungen und schicke die Fahrzeuge der Autobahnmeisterei raus.</p>
+    <p class="muted">Keine Schichten, kein Spielende: Die Uhr läuft weiter, solange du willst. Der Spielstand wird automatisch im Browser gespeichert.</p>
+    <div id="continueBox"></div>
+    <h4>Neues Spiel</h4>
+    <div class="row">
+      <button data-act="newgame" data-diff="0.6">Ruhig</button>
+      <button data-act="newgame" data-diff="1" class="green">Normal</button>
+      <button data-act="newgame" data-diff="1.6">Hektisch</button>
+    </div>
+    <div id="newConfirm" class="warnTxt"></div>
+    <p class="muted small">Ein originelles Spiel. Strecke, Orte und Ereignisse sind frei erfunden.</p>
+  </div>
+</div>
+
+<div id="help" class="overlay hidden">
+  <div class="card wide">
+    <h3>So funktioniert die Leitstelle</h3>
+    <div class="cols">
+      <div>
+        <h4>Die Karte</h4>
+        <p>Oben fährt der Verkehr Richtung Südheim (←), unten Richtung Nordstadt (→). Die Farbe zeigt die Geschwindigkeit:
+          <span class="chip g">frei</span> <span class="chip y">dicht</span> <span class="chip o">zäh</span> <span class="chip r">Stau</span>.
+          Der schmale Streifen am Rand zeigt den Fahrbahnzustand (hellblau = Glätte, weiß = Schnee).</p>
+        <h4>Schilderbrücken</h4>
+        <p>Die kleinen schwarzen Anzeigen über den Fahrstreifen sind Schilderbrücken. Anklicken, dann Tempolimit, Fahrstreifensperrung (✕) und Warnhinweis schalten. Eine Schaltung gilt bis zur nächsten Brücke.
+          Schalte nur, wenn es einen Grund gibt: Unnötige Limits senken die <b>Akzeptanz</b>, dann halten sich die Fahrer weniger daran.</p>
+        <h4>Ereignisse</h4>
+        <p>Links laufen Unfälle, Pannen, Tiere oder Gegenstände auf der Fahrbahn, Falschfahrer, Staus, Glätte, Nebel und Brände im Tunnel ein. Klick auf ein Ereignis zeigt die <b>Maßnahmenliste</b>. Je schneller du sie erfüllst, desto mehr Punkte und desto kleiner das Risiko für Folgeunfälle.</p>
+      </div>
+      <div>
+        <h4>Autobahnmeisterei</h4>
+        <p><b>SF</b> Sicherungsfahrzeuge sichern Unfall- und Pannenstellen ab und reinigen nach der Bergung. <b>SK</b> Die Streckenkontrolle räumt Tiere und Gegenstände und inspiziert den Tunnel.
+          <b>WD</b> Streufahrzeuge fahren Streu-Umläufe gegen Glätte. Am besten vorbeugend, wenn Frost und Niederschlag angesagt sind. <b>AK</b> Die Arbeitskolonne erledigt Wartungsaufträge und sperrt dabei einen Fahrstreifen. Plane das außerhalb der Hauptverkehrszeit.</p>
+        <p>Fahrzeuge wenden nur an Anschlussstellen und stecken auch im Stau (etwas schneller über die Rettungsgasse).</p>
+        <h4>Verkehrsmeldungen &amp; Umleitungen</h4>
+        <p>Sende Verkehrsmeldungen für Ereignisse und <b>hebe sie wieder auf</b>, wenn alles vorbei ist. Veraltete Meldungen kosten Punkte. Bei Vollsperrung oder Tunnelsperrung eine Umleitung (U 9, U 19, U 28) aktivieren.</p>
+        <h4>Steuerung</h4>
+        <p>Leertaste: Pause · 1–5: Tempo (Echtzeit bis 60×) · Esc: Auswahl aufheben. Gespeichert wird automatisch.</p>
+      </div>
+    </div>
+    <button class="big" data-act="closehelp">Los geht's</button>
+  </div>
+</div>
+
+<script src="js/data.js"></script>
+<script src="js/sim.js"></script>
+<script src="js/events.js"></script>
+<script src="js/fleet.js"></script>
+<script src="js/render.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
