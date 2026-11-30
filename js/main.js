@@ -33,6 +33,7 @@ function frame(now) {
     let n = 0;
     while (acc >= STEP_S && n < 200) { simStep(); acc -= STEP_S; n++; }
     if (n >= 200) acc = 0;
+    mapAdvance(dt * G.speed);
   }
   mapRender(now);
   camTick(now);

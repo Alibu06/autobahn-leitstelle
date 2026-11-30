@@ -26,6 +26,14 @@ function baseLanes(kmMid) {
 function inTunnel(km) { return km >= NET.tunnel.from && km <= NET.tunnel.to; }
 function inWorks(km) { return km >= NET.works.from && km <= NET.works.to; }
 function laneName(lanes, i) { return (lanes === 2 ? LANE_NAMES2 : LANE_NAMES3)[i] || 'rechter'; }
+// Aufhebung (Ende sämtlicher Streckenverbote) wird nur gezeigt, solange sonst nichts geschaltet ist
+function gEnde(g) { return !!g.ende && !g.limit && !g.warn && !g.closed.some(Boolean); }
+// erste Schilderbrücke in Fahrtrichtung hinter einer Stelle
+function downstreamGantry(d, km) {
+  let best = null;
+  for (const g of G.gantries) { if (g.d !== d) continue; const a = ahead(d, km, g.km); if (a > 0 && (!best || a < ahead(d, km, best.km))) best = g; }
+  return best;
+}
 function fmtKm(km) { return 'km ' + km.toFixed(1).replace('.', ','); }
 
 // statische Strukturen (werden nicht gespeichert)
@@ -279,6 +287,7 @@ function stepTraffic(dtH, warmup) {
       const offFlow = send * totOff;
       outflow[b - 1] = send;
       inflow[b] = main + ramp;
+      cells[b].rampIn = ramp; cells[b - 1].offOut = offFlow;
       if (jn) {
         G.rampQ[d][key] = clamp(rq + (rampDem - ramp) * dtH, 0, 300);
         if (detourOff > 0) {
@@ -294,6 +303,7 @@ function stepTraffic(dtH, warmup) {
       }
     }
     outflow[39] = S[39];
+    cells[39].offOut = 0; cells[0].rampIn = 0;
     for (let j = 0; j < 40; j++) {
       const c = cells[j];
       c.k = Math.max(0, c.k + (inflow[j] - outflow[j]) * dtH);

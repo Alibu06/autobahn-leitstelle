@@ -305,10 +305,11 @@ function camScene(cam, W, H, o) {
         s += `<rect x="${n1(lx - sz / 2)}" y="${n1(y0)}" width="${nh(sz)}" height="${nh(sz)}" rx="${n1(sz * .06)}" fill="#050505" stroke="#2b3038"/>`;
         if (v === 'X') { const d = `M${n1(lx - sz * .3)} ${n1(y0 + sz * .2)} L${n1(lx + sz * .3)} ${n1(y0 + sz * .8)} M${n1(lx + sz * .3)} ${n1(y0 + sz * .2)} L${n1(lx - sz * .3)} ${n1(y0 + sz * .8)}`; if (!thumb) s += `<path d="${d}" stroke="#ff3a2a" stroke-width="${nh(sz * .14)}" filter="url(#${id}blur)" opacity=".9"/>`; s += `<path d="${d}" stroke="#ff6a5a" stroke-width="${nh(sz * .08)}"/>`; }
         else if (v === 'G') s += `<path d="M${n1(lx)} ${n1(y0 + sz * .2)} v${n1(sz * .55)} m${n1(-sz * .2)} ${n1(-sz * .2)} l${n1(sz * .2)} ${n1(sz * .2)} l${n1(sz * .2)} ${n1(-sz * .2)}" stroke="#3ce07a" stroke-width="${nh(sz * .09)}" fill="none"/>`;
+        else if (v === 'E') { const cx = lx, cy = y0 + sz / 2, r = sz * .38; s += `<circle cx="${n1(cx)}" cy="${n1(cy)}" r="${n1(r)}" fill="none" stroke="#e8e8e8" stroke-width="${nh(sz * .05)}"/>`; for (let k = -2; k <= 2; k++) { const o = k * r * .36, a = Math.sqrt(Math.max(0, r * r - o * o * 2)) * .7; s += `<line x1="${n1(cx + o - a)}" y1="${n1(cy - o + a)}" x2="${n1(cx + o + a)}" y2="${n1(cy - o - a)}" stroke="#e8e8e8" stroke-width="${nh(sz * .04)}"/>`; } }
         else if (v === 'D') s += `<rect x="${n1(lx - sz * .3)}" y="${n1(y0 + sz * .3)}" width="${nh(sz * .15)}" height="${nh(sz * .08)}" fill="#ff3a2a" opacity=".5"/>`;
         else if (v) { s += `<circle cx="${n1(lx)}" cy="${n1(y0 + sz / 2)}" r="${n1(sz * .4)}" fill="none" stroke="#ff3a2a" stroke-width="${nh(sz * .09)}"/><text x="${n1(lx)}" y="${n1(y0 + sz * .63)}" fill="#fff" font-size="${n1(sz * .36)}" font-weight="700" text-anchor="middle" font-family="Inter,Arial">${v}</text>`; }
       };
-      for (let l = 0; l < lanes; l++) sign(P(xOf(dv, l, lanes), z)[0], g.defect === l ? 'D' : g.closed[l] ? 'X' : g.limit ? g.limit : '');
+      for (let l = 0; l < lanes; l++) sign(P(xOf(dv, l, lanes), z)[0], g.defect === l ? 'D' : g.closed[l] ? 'X' : g.limit ? g.limit : gEnde(g) ? 'E' : '');
       const sec = tsfAt(dv, g.km + sgn * 0.3);
       if (sec) sign(P(R + 1.5, z)[0], G.tsf[sec.id].open ? 'G' : 'X');
       if (g.warn) {
@@ -557,7 +558,6 @@ function camTick(now) {
   if (!G || UI.page !== 'funk') { CAMV.lastReal = 0; return; }
   const dt = CAMV.lastReal ? Math.min(0.2, (now - CAMV.lastReal) / 1000) : 0;
   CAMV.lastReal = now;
-  if (!G.paused) mapAdvance(dt * Math.min(G.speed, 3));
   if (now - CAMV.lastMain > 400) { CAMV.lastMain = now; drawMainCam(now); }
   if (now - CAMV.lastThumbs > 2500) { CAMV.lastThumbs = now; drawThumbs(now); }
 }

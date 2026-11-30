@@ -271,7 +271,8 @@ function detailInc(inc) {
   }
   if (!['nebel', 'glaette'].includes(inc.type)) {
     const g = upstreamGantry(inc.d, inc.type === 'stau' ? cellMid(inc.d, inc.data.tail) : inc.km, 1, 6);
-    if (g) h += `<div class="row" style="margin-top:6px">${btn('Schilderbrücke davor (' + g.id + ')', 'sel', { kind: 'gantry', id: g.id }, 'sm')}</div>`;
+    const gn = inc.type === 'stau' ? null : downstreamGantry(inc.d, inc.km);
+    if (g || gn) h += `<div class="row" style="margin-top:6px">${g ? btn('Schilderbrücke davor (' + g.id + ')', 'sel', { kind: 'gantry', id: g.id }, 'sm') : ''}${gn ? btn((gEnde(gn) ? '✓ ' : '') + 'Aufhebung danach (' + gn.id + ')', 'gende', { g: gn.id }, 'sm') + btn(gn.id + ' öffnen', 'sel', { kind: 'gantry', id: gn.id }, 'sm') : ''}</div>`;
   }
   return h + '</div></div>';
 }
@@ -280,6 +281,7 @@ function signHTML(g, l) {
   if (g.defect === l) return '<div class="sign def">DEFEKT</div>';
   if (g.closed[l]) return '<div class="sign x">✕</div>';
   if (g.limit) return `<div class="sign"><div class="lim">${g.limit}</div></div>`;
+  if (gEnde(g)) return '<div class="sign end" title="Ende sämtlicher Streckenverbote"><div class="endc"></div></div>';
   return '<div class="sign off">·</div>';
 }
 function detailGantry(g) {
@@ -300,7 +302,7 @@ function detailGantry(g) {
   h += `<div class="sect">Fahrstreifen sperren</div><div class="row">`;
   for (let l = 0; l < lanes; l++) h += `<button class="pill2 ${g.closed[l] ? 'on' : ''} ${g.defect === l ? 'dis' : ''}" data-act="gclose" data-g="${g.id}" data-l="${l}" ${g.defect === l ? 'disabled' : ''}>${g.closed[l] ? '✕ ' : ''}${laneName(lanes, l)}</button>`;
   h += `</div><div class="sect">Warnhinweis</div><div class="row">${Object.keys(WARNINGS).map((k) => pill(k ? WARNINGS[k].label : 'keiner', 'gwarn', { g: g.id, v: k }, g.warn === k)).join('')}</div></div>`;
-  h += `<div><div class="sect">Schnellschaltung</div><div class="row">${btn('Stau + 100', 'gpreset', { g: g.id, v: 'stau' }, 'sm')}${btn('Gefahr + 100', 'gpreset', { g: g.id, v: 'gefahr' }, 'sm')}${btn('Unfall + 80', 'gpreset', { g: g.id, v: 'unfall' }, 'sm')}${btn('Glätte + 80', 'gpreset', { g: g.id, v: 'glaette' }, 'sm')}${btn('Glätte + 60', 'gpreset', { g: g.id, v: 'glaette60' }, 'sm')}${btn('Nebel + 60', 'gpreset', { g: g.id, v: 'nebel' }, 'sm')}${btn('Alles aus', 'gpreset', { g: g.id, v: 'aus' }, 'sm red')}</div>`;
+  h += `<div><div class="sect">Schnellschaltung</div><div class="row">${btn('Stau + 100', 'gpreset', { g: g.id, v: 'stau' }, 'sm')}${btn('Gefahr + 100', 'gpreset', { g: g.id, v: 'gefahr' }, 'sm')}${btn('Unfall + 80', 'gpreset', { g: g.id, v: 'unfall' }, 'sm')}${btn('Glätte + 80', 'gpreset', { g: g.id, v: 'glaette' }, 'sm')}${btn('Glätte + 60', 'gpreset', { g: g.id, v: 'glaette60' }, 'sm')}${btn('Nebel + 60', 'gpreset', { g: g.id, v: 'nebel' }, 'sm')}${btn('Aufhebung', 'gende', { g: g.id }, 'sm' + (gEnde(g) ? ' pri' : ''))}${btn('Alles aus', 'gpreset', { g: g.id, v: 'aus' }, 'sm red')}</div>`;
   h += `<div class="row" style="margin-top:10px">${prev ? btn('◀ ' + prev, 'sel', { kind: 'gantry', id: prev }, 'sm') : ''}${next ? btn(next.id + ' ▶', 'sel', { kind: 'gantry', id: next.id }, 'sm') : ''}</div>`;
   const near = knownIncidents().filter((i) => i.d === g.d && i.type !== 'nebel' && i.type !== 'glaette').map((i) => ({ i, a: ahead(g.d, g.km, i.type === 'stau' ? stauTailKm(i) : i.km) })).filter((x) => x.a >= 0 && x.a < 6);
   if (near.length) h += `<div class="sect">Voraus (bis 6 km)</div>` + near.map(({ i, a }) => `<div class="ck"><span class="l">#${i.id} ${esc(incTitle(i))}</span><span class="tag">${a.toFixed(1).replace('.', ',')} km</span>${btn('Öffnen', 'sel', { kind: 'inc', id: i.id }, 'sm')}</div>`).join('');
@@ -402,13 +404,19 @@ function doAction(el) {
     case 'lagetab': UI.tab = ds.v; break;
     case 'sidetab': UI.sideTab = ds.v; break;
     case 'speed': { const v = Number(ds.v); if (v === 0) G.paused = !G.paused; else { G.speed = v; G.paused = false; } break; }
-    case 'glimit': { const g = gantryById(ds.g); g.limit = Number(ds.v); break; }
-    case 'gclose': { const g = gantryById(ds.g); const l = Number(ds.l); if (g.defect === l) break; g.closed[l] = !g.closed[l]; const lanes = lanesAtGantry(g); if (g.closed.slice(0, lanes).every(Boolean)) addLog('warn', `SB ${g.id}: alle Fahrstreifen gesperrt, Vollsperrung!`); break; }
-    case 'gwarn': { const g = gantryById(ds.g); g.warn = ds.v; break; }
+    case 'glimit': { const g = gantryById(ds.g); g.limit = Number(ds.v); g.ende = false; break; }
+    case 'gende': {
+      const g = gantryById(ds.g);
+      g.limit = 0; g.warn = ''; g.closed = [false, false, false]; g.ende = true;
+      addLog('info', `SB ${g.id}: Aufhebung (Ende sämtlicher Streckenverbote).`);
+      break;
+    }
+    case 'gclose': { const g = gantryById(ds.g); const l = Number(ds.l); if (g.defect === l) break; g.closed[l] = !g.closed[l]; g.ende = false; const lanes = lanesAtGantry(g); if (g.closed.slice(0, lanes).every(Boolean)) addLog('warn', `SB ${g.id}: alle Fahrstreifen gesperrt, Vollsperrung!`); break; }
+    case 'gwarn': { const g = gantryById(ds.g); g.warn = ds.v; g.ende = false; break; }
     case 'gpreset': {
       const g = gantryById(ds.g);
       const p = { stau: ['stau', 100], gefahr: ['gefahr', 100], unfall: ['unfall', 80], glaette: ['glaette', 80], glaette60: ['glaette', 60], nebel: ['nebel', 60], aus: ['', 0] }[ds.v];
-      g.warn = p[0]; g.limit = p[1];
+      g.warn = p[0]; g.limit = p[1]; g.ende = false;
       if (ds.v === 'aus') { g.closed = [false, false, false]; if (g.fixed) { g.warn = 'baustelle'; g.limit = 80; } }
       break;
     }

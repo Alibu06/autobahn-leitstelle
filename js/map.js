@@ -3,7 +3,7 @@
 
 const MAP = {
   mode: 'geo', center: 18, span: 1.2, cv: null, ctx: null, W: 1200, H: 380, dpr: 1, hits: [], hover: null, mouse: null,
-  cum: null, cumG: null, bg: null, lastReal: 0, drag: null, geo: null, spans: [0.6, 1.2, 2.5, 5],
+  cars: null, carsG: null, carSeq: 0, carAcc: null, bg: null, lastReal: 0, drag: null, geo: null, spans: [0.6, 1.2, 2.5, 5],
 };
 const FONT = 'Inter,Segoe UI,system-ui,sans-serif', MONO = 'JetBrains Mono,SF Mono,Menlo,monospace';
 
@@ -12,100 +12,212 @@ function hash1(n) { let x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x -
 function hash2(a, b) { return hash1(a * 57.3 + b * 13.7); }
 const CAR_COLS = ['#c9ced6', '#5c6b80', '#8b2f2f', '#2f4a6b', '#d9d2c3', '#3d3d45', '#9aa3ae', '#1f2a36', '#6b5a3a', '#e8e8e8'];
 
-// ---------- Verkehr als Einzelfahrzeuge (aus dem Zellmodell abgeleitet) ----------
-// ---------- Einzelne Autos aus dem Zellmodell (Summenkurven nach Newell) ----------
-// Je Richtung zählt C[b], wie viele Autos die Zellgrenze b schon passiert haben. Ein Auto mit
-// Nummer n steht dort, wo die Summenkurve den Wert n hat. So fährt jedes Auto stetig über alle
-// Kilometergrenzen weiter, statt je Kilometer neu verteilt zu werden.
-function mapInitPhases() { MAP.cum = null; }
-function mapCumInit() {
-  MAP.cum = [0, 1].map((d) => { const C = new Float64Array(41); C[40] = 1000 + d * 7; for (let b = 39; b >= 0; b--) C[b] = C[b + 1] + G.cells[d][b].k; return C; });
-  MAP.cumG = G;
+// ---------- Verkehr als Einzelfahrzeuge ----------
+// Jedes Auto ist ein eigenes Objekt mit Position s (km ab Streckenanfang in Fahrtrichtung), Fahrstreifen
+// und Tempo. Es fährt nur vorwärts, hält Abstand zum Vordermann, fädelt vor Sperrungen ein und hält vor
+// gesperrten Stellen an. Tempo, Zufluss, Auf- und Abfahrten kommen aus dem Zellmodell der Simulation,
+// dadurch passt die Zahl der Autos je Kilometer zur Verkehrsdichte.
+const SLOT = 0.025, NSLOT = 1600;
+function kmOfS(d, s) { return d === 0 ? s : 40 - s; }
+function mapInitPhases() { MAP.cars = null; MAP.carsG = null; }
+
+// Fahrstreifen je 25 m (Index nach s): wohin fährt ein Auto mit Wunschstreifen L, welche Streifen sind zu?
+function laneMap(d) {
+  const T = new Int8Array(NSLOT * 4), blk = new Uint8Array(NSLOT), dev = new Uint8Array(NSLOT);
+  const sg = d === 0 ? 1 : -1;
+  const incs = G.incidents.filter((i) => !i.ended && i.d === d && i.blocks && i.blocks.length);
+  const lastBlk = new Float64Array(40).fill(-1), firstBlk = new Float64Array(40).fill(99);
+  for (let i = 0; i < NSLOT; i++) {
+    const s = i * SLOT + SLOT / 2, km = kmOfS(d, s);
+    const j = Math.min(39, Math.floor(s)), c = G.cells[d][j];
+    const n = c.lanes, tsfOk = c.tsf && !c.tsfBlocked;
+    let b = 0;
+    const gid = STATIC.zoneOf[d][j], g = gid ? gantryById(gid) : null;
+    if (g && (cellOf(d, g.km + sg * 0.001) !== j || ahead(d, g.km, km) >= 0)) g.closed.forEach((x, l) => { if (x && g.defect !== l) b |= 1 << l; });
+    for (const inc of incs) {
+      if (inc.range) { if (km > Math.min(inc.range[0], inc.range[1]) && km < Math.max(inc.range[0], inc.range[1])) inc.blocks.forEach((l) => { b |= 1 << l; }); }
+      else { const a = ahead(d, inc.km, km); if (a > -0.12 && a < 0.035) inc.blocks.forEach((l) => { b |= 1 << l; }); }
+    }
+    if (inTunnel(km) && G.tunnel.closed[d]) b |= 7;
+    for (let l = n; l < 3; l++) b |= 1 << l;
+    if (!tsfOk) b |= 8;
+    blk[i] = b;
+    if (b & ~(8 | (n < 3 ? 4 : 0) | (n < 2 ? 2 : 0))) { lastBlk[j] = s + SLOT / 2; firstBlk[j] = Math.min(firstBlk[j], s - SLOT / 2); }
+    const free = [];
+    for (let l = 0; l < 4; l++) if (!(b & (1 << l))) free.push(l);
+    for (let L = 0; L < 4; L++) {
+      let want = L === 3 ? (tsfOk ? 3 : n - 1) : Math.min(L, n - 1);
+      if (!free.includes(want) && free.length) { let best = free[0]; for (const f of free) { const df = Math.abs((f === 3 ? n : f) - want), db = Math.abs((best === 3 ? n : best) - want); if (df < db || (df === db && f > best)) best = f; } want = best; }
+      T[i * 4 + L] = want;
+      if (want !== L) dev[i] = 1;
+    }
+  }
+  return { T, blk, dev, lastBlk, firstBlk };
+}
+
+const CAR_GAP = 0.0012; // km Mindestabstand Stoßstange zu Stoßstange
+function newCar(d, s, lf, v) {
+  const id = ++MAP.carSeq;
+  const h = hash1(id * 0.618 + d * 91.7), h2 = hash1(id * 1.37 + 5.1 + d);
+  const truck = h2 < 0.17;
+  const L = truck ? (h < 0.8 ? 2 : 1) : h < 0.38 ? 0 : h < 0.74 ? 1 : 2;
+  return { id: id + d * 1e7, s, L, tsf: !truck && hash1(id * 2.71 + 0.4) < 0.22, lf: lf == null ? Math.min(L, 2) : lf, v, truck, len: truck ? 0.012 : 0.0043, col: CAR_COLS[Math.floor(hash2(id, 3) * CAR_COLS.length)], brake: false, wait: 0 };
+}
+function mapCarsInit() {
+  MAP.carsG = G; MAP.carSeq = 0;
+  MAP.carAcc = [0, 1].map(() => ({ entry: 0, ramp: new Float64Array(41), off: new Float64Array(41) }));
+  MAP.cars = [0, 1].map((d) => {
+    const LM = laneMap(d), out = [];
+    let carry = 0;
+    for (let j = 0; j < 40; j++) {
+      const c = G.cells[d][j];
+      const want = c.k + carry, cnt = Math.max(0, Math.round(want)); carry = want - cnt;
+      for (let i = 0; i < cnt; i++) {
+        const s = j + (i + 0.2 + hash1(MAP.carSeq + 0.3) * 0.6) / cnt;
+        const car = newCar(d, s, null, c.v);
+        car.lf = LM.T[Math.min(NSLOT - 1, Math.floor(s / SLOT)) * 4 + (car.tsf && !(LM.blk[Math.min(NSLOT - 1, Math.floor(s / SLOT))] & 8) ? 3 : car.L)];
+        out.push(car);
+      }
+    }
+    return out;
+  });
+}
+// Ist auf Streifen lane um s herum Platz? (Liste absteigend nach s sortiert)
+function laneFree(list, s, len) {
+  let lo = 0, hi = list.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (list[m].s > s) lo = m + 1; else hi = m; }
+  for (let k = Math.max(0, lo - 2); k < Math.min(list.length, lo + 2); k++) {
+    const o = list[k];
+    if (o.s > s ? o.s - o.len - CAR_GAP < s : s - len - CAR_GAP < o.s) return false;
+  }
+  return true;
+}
+function carsStep(d, h, LM) {
+  const cars = MAP.cars[d], cells = G.cells[d], acc = MAP.carAcc[d], dtH = h / 3600;
+  cars.sort((a, b) => b.s - a.s);
+  const occ = [[], [], [], []];
+  for (const c of cars) { const a = Math.floor(c.lf + 1e-6), b = Math.ceil(c.lf - 1e-6); occ[a].push(c); if (b !== a) occ[b].push(c); }
+  const last = [null, null, null, null];
+  const cnt = new Float64Array(40);
+  const keep = [];
+  for (const c of cars) {
+    const j = Math.min(39, Math.floor(c.s)), cell = cells[j], i0 = Math.min(NSLOT - 1, Math.floor(c.s / SLOT));
+    // Ziel-Fahrstreifen: aktueller Bedarf, vorausschauend 300 m vor einer Sperrung wechseln
+    const cur = Math.round(c.lf);
+    const Lw = (i) => (c.tsf && !(LM.blk[i] & 8) ? 3 : c.L);
+    let tgt = LM.T[i0 * 4 + Lw(i0)];
+    for (let k = 1; k <= 12 && i0 + k < NSLOT; k++) {
+      const t = LM.T[(i0 + k) * 4 + Lw(i0 + k)];
+      if (t !== tgt && (LM.blk[i0 + k] & (1 << tgt))) { tgt = t; break; }
+    }
+    // Spurwechsel nur mit Lücke (oder wenn es nicht mehr anders geht)
+    if (Math.abs(tgt - c.lf) > 1e-3) {
+      const dir = Math.sign(tgt - c.lf);
+      const nxt = Math.abs(c.lf - cur) < 0.02 ? (tgt === 3 && cur >= 1 ? 3 : cur + dir) : null;
+      let ok = true;
+      if (nxt != null && nxt >= 0 && nxt <= 3) {
+        ok = laneFree(occ[nxt], c.s, c.len);
+        if (!ok) { c.wait += h; if (c.wait > 6) ok = true; }
+      }
+      if (ok) { const step = h / 2.5 * (nxt === 3 && cur < 2 ? 2 : 1); c.lf += dir * Math.min(Math.abs(tgt - c.lf), step); if (Math.abs(tgt - c.lf) < 1e-3) { c.lf = tgt; c.wait = 0; } }
+    } else c.wait = 0;
+    const la = Math.floor(c.lf + 1e-6), lb = Math.ceil(c.lf - 1e-6);
+    // Wunschtempo aus dem Zellmodell; hinter einer Engstelle in der Zelle wieder schneller
+    let vt = cell.v;
+    if (LM.lastBlk[j] >= 0 && c.s >= LM.lastBlk[j]) vt = Math.max(cell.v, j < 39 ? cells[j + 1].v : cell.vf);
+    vt = Math.max(4, Math.min(vt, cell.vf * 1.05));
+    // Vordermann auf den belegten Streifen
+    let lim = Infinity, ldr = null;
+    for (const l of la === lb ? [la] : [la, lb]) { const o = last[l]; if (o && o.s - o.len < lim) { lim = o.s - o.len; ldr = o; } }
+    // gesperrte Stelle voraus (wer schon drin ist, fährt weiter)
+    const mask = (1 << la) | (1 << lb);
+    if (LM.blk[i0] & mask) vt = Math.max(vt, 60);
+    else for (let k = 1; k <= 10 && i0 + k < NSLOT; k++) {
+      if (LM.blk[i0 + k] & mask) { const bs = (i0 + k) * SLOT; if (bs - 0.003 < lim) { lim = bs - 0.003; ldr = { v: 0 }; } break; }
+    }
+    // im Stau zur Dichte der Simulation aufschließen: große Lücke = weiter vorfahren
+    // vor einer Sperrung mitten in der Zelle steht der Stau der Simulation schon in der Zelle davor
+    const kk = j > 0 && LM.firstBlk[j] < 99 && c.s < LM.firstBlk[j] ? Math.max(cell.k, cells[j - 1].k) : cell.k;
+    const sp = Math.max(1, cell.open + (cell.tsf && !cell.tsfBlocked ? 1 : 0)) / Math.max(1, kk);
+    const extra = (ldr ? lim - c.s : 1) - 1.6 * sp - c.len;
+    if (extra > 0) vt = Math.max(vt, Math.min(cell.vf, extra * 1000 / 2.5 * 3.6));
+    if (ldr) {
+      const gap = (lim - CAR_GAP - c.s) * 1000; // m
+      vt = Math.min(vt, Math.max(0, gap) / 1.4 * 3.6 + (ldr.v || 0) * 0.3);
+    }
+    const dv = vt - c.v;
+    c.v = Math.max(0, c.v + clamp(dv, -32 * h, 9 * h));
+    let ds = c.v * dtH;
+    if (ldr) ds = Math.min(ds, Math.max(0, lim - CAR_GAP - c.s));
+    c.brake = c.v < 45 || dv < -4 || Math.abs(c.lf - Math.round(c.lf)) > 0.05;
+    const s0 = c.s;
+    c.s += ds;
+    if (ds < c.v * dtH * 0.6) c.v = ds / dtH;
+    // Abfahrt: Autos verlassen die Autobahn an der Anschlussstelle
+    const b = Math.floor(c.s);
+    if (b > Math.floor(s0) && b < 40 && acc.off[b] >= 1) {
+      const nPrev = cells[b - 1].lanes;
+      if (Math.round(c.lf) >= nPrev - 1 || acc.off[b] > 2.5) { acc.off[b] -= 1; continue; }
+    }
+    if (c.s >= 40) continue;
+    last[la] = c; if (lb !== la) last[lb] = c;
+    cnt[Math.min(39, Math.floor(c.s))]++;
+    keep.push(c);
+  }
+  // Zufluss: Streckenanfang und Auffahrten; Abflüsse sammeln
+  acc.entry += (cells[0].qin || 0) * dtH;
+  for (let bb = 1; bb < 40; bb++) {
+    acc.ramp[bb] += (cells[bb].rampIn || 0) * dtH;
+    acc.off[bb] += (cells[bb - 1].offOut || 0) * dtH;
+  }
+  // sanfter Abgleich mit der Dichte der Simulation (nur dort, wo Autos auf- oder abfahren)
+  const fix = h / 25;
+  if (cells[0].k - cnt[0] > 1.5) acc.entry += (cells[0].k - cnt[0]) * fix;
+  for (let bb = 1; bb < 40; bb++) {
+    if (!STATIC.junctionAt[d][bb]) continue;
+    const e = cells[bb].k - cnt[bb], e0 = cnt[bb - 1] - cells[bb - 1].k;
+    if (e > 1.5) acc.ramp[bb] += e * fix;
+    if (e0 > 1.5) acc.off[bb] += e0 * fix;
+  }
+  const spawn = (s, lane) => {
+    const car = newCar(d, s, null, cells[Math.floor(s)].v);
+    const i = Math.floor(s / SLOT);
+    car.lf = lane != null ? lane : LM.T[i * 4 + (car.tsf && !(LM.blk[i] & 8) ? 3 : car.L)];
+    for (const o of keep) {
+      if (Math.abs(o.s - s) > 0.03 || Math.abs(o.lf - car.lf) > 0.9) continue;
+      if (o.s > s ? o.s - o.len - CAR_GAP < s : s - car.len - CAR_GAP < o.s) { MAP.carSeq--; return false; }
+    }
+    keep.push(car); return true;
+  };
+  for (let tries = 0; acc.entry >= 1 && tries < 4; tries++) { if (spawn(0.001, null)) acc.entry -= 1; else break; }
+  acc.entry = Math.min(acc.entry, 4);
+  for (let bb = 1; bb < 40; bb++) {
+    for (let tries = 0; acc.ramp[bb] >= 1 && tries < 3; tries++) {
+      const n = cells[bb].lanes, s = bb + 0.004, i = Math.floor(s / SLOT);
+      let lane = n - 1; if (LM.blk[i] & (1 << lane)) lane = LM.T[i * 4 + lane];
+      if (spawn(s, lane)) acc.ramp[bb] -= 1; else break;
+    }
+    acc.ramp[bb] = Math.min(acc.ramp[bb], 4);
+    acc.off[bb] = Math.min(acc.off[bb], 4);
+  }
+  MAP.cars[d] = keep;
 }
 function mapAdvance(dtS) {
   if (!G) return;
-  if (!MAP.cum || MAP.cumG !== G) mapCumInit();
-  const dtH = dtS / 3600, a = 1 - Math.exp(-dtS / 1.5);
-  for (let d = 0; d < 2; d++) {
-    const C = MAP.cum[d], cells = G.cells[d];
-    for (let b = 0; b < 40; b++) C[b] += (cells[b].qin != null ? cells[b].qin : cells[b].q) * dtH;
-    C[40] += cells[39].q * dtH;
-    // sanft an die Dichte der Simulation angleichen (vom Streckenende her verankert)
-    let tgt = C[40], maxErr = 0;
-    const T = new Float64Array(41); T[40] = tgt;
-    for (let b = 39; b >= 0; b--) { T[b] = T[b + 1] + cells[b].k; maxErr = Math.max(maxErr, Math.abs(T[b] - C[b])); }
-    if (maxErr > 60) { for (let b = 0; b < 40; b++) C[b] = T[b]; continue; }
-    for (let b = 0; b < 40; b++) C[b] += a * (T[b] - C[b]);
-  }
-}
-// Fahrstreifen-Verfügbarkeit je 25 m: wohin fährt ein Auto, das eigentlich Streifen L nimmt?
-function laneMap(d) {
-  const T = new Int8Array(1600 * 4), dev = new Uint8Array(1600);
-  const sg = d === 0 ? 1 : -1;
-  const incs = G.incidents.filter((i) => !i.ended && i.d === d && i.blocks && i.blocks.length);
-  for (let s = 0; s < 1600; s++) {
-    const km = s * 0.025 + 0.0125;
-    const j = cellOf(d, km), c = G.cells[d][j];
-    const n = c.lanes, tsfOk = c.tsf && !c.tsfBlocked;
-    const blk = new Set();
-    const gid = STATIC.zoneOf[d][j], g = gid ? gantryById(gid) : null;
-    if (g && (cellOf(d, g.km + sg * 0.001) !== j || ahead(d, g.km, km) >= 0)) g.closed.forEach((x, l) => { if (x && g.defect !== l) blk.add(l); });
-    for (const i of incs) {
-      if (i.range) { if (km > Math.min(i.range[0], i.range[1]) && km < Math.max(i.range[0], i.range[1])) i.blocks.forEach((l) => blk.add(l)); }
-      else { const a = ahead(d, i.km, km); if (a > -0.12 && a < 0.035) i.blocks.forEach((l) => blk.add(l)); }
-    }
-    const free = [];
-    for (let l = 0; l < n; l++) if (!blk.has(l)) free.push(l);
-    if (tsfOk) free.push(3);
-    for (let L = 0; L < 4; L++) {
-      let want = L === 3 ? (tsfOk ? 3 : n - 1) : Math.min(L, n - 1);
-      if (!free.includes(want) && free.length) { let best = free[0]; for (const f of free) { const df = Math.abs((f === 3 ? n : f) - want), db = Math.abs((best === 3 ? n : best) - want); if (df < db || (df === db && f < best)) best = f; } want = best; }
-      T[s * 4 + L] = want;
-      if (want !== L) dev[s] = 1;
-    }
-  }
-  return { T, dev };
+  if (!MAP.cars || MAP.carsG !== G) mapCarsInit();
+  if (!(dtS > 0)) return;
+  const LMs = [laneMap(0), laneMap(1)];
+  let rem = Math.min(dtS, 30);
+  while (rem > 1e-6) { const h = Math.min(1, rem); rem -= h; carsStep(0, h, LMs[0]); carsStep(1, h, LMs[1]); }
 }
 function carsInRange(d, k0, k1) {
-  if (!MAP.cum || MAP.cumG !== G) mapCumInit();
-  const out = [];
-  const lo = Math.min(k0, k1), hi = Math.max(k0, k1);
-  const C = MAP.cum[d], cells = G.cells[d];
-  const LM = laneMap(d);
-  const slot = (km) => clamp(Math.floor(km / 0.025), 0, 1599);
-  const sg = d === 0 ? 1 : -1;
-  for (let j = 0; j < 40; j++) {
-    const entry = d === 0 ? j : 40 - j, exit = entry + sg;
-    if (Math.max(entry, exit) < lo - 0.01 || Math.min(entry, exit) > hi + 0.01) continue;
-    const top = C[j], bot = C[j + 1], cnt = top - bot;
-    if (cnt <= 0.05) continue;
-    const c = cells[j];
-    for (let n = Math.floor(top); n > bot; n--) {
-      const f = (top - n) / cnt; // 0 = Einfahrt, 1 = Ausfahrt der Zelle
-      const km = entry + sg * f;
-      if (km < lo || km > hi) continue;
-      const h = hash1(n * 0.618 + d * 91.7), h2 = hash1(n * 1.37 + 5.1 + d);
-      const truck = h2 < 0.17;
-      const tsfOk = c.tsf && !c.tsfBlocked;
-      let L = truck ? (h < 0.85 ? 2 : 1) : tsfOk && h < 0.2 ? 3 : h < 0.36 ? 0 : h < 0.72 ? 1 : 2;
-      const s0 = slot(km);
-      const Lnat = L === 3 ? (tsfOk ? 3 : 2) : L;
-      let lf = LM.T[s0 * 4 + L];
-      // vorausschauend einfädeln (300 m vorher) und danach wieder zurück
-      let best = 0, bestW = 0;
-      for (let o = -0.375; o <= 0.3; o += 0.025) {
-        const s = slot(km + sg * o);
-        if (!LM.dev[s]) continue;
-        const t = LM.T[s * 4 + L];
-        const tv = (t === 3 ? 3 : t) - Lnat;
-        if (!tv) continue;
-        const w = o >= 0 ? clamp((0.3 - o) / 0.22, 0, 1) : clamp(1 - (-o - 0.05) / 0.3, 0, 1);
-        if (w * Math.abs(tv) > bestW * Math.abs(best)) { best = tv; bestW = w; }
-      }
-      lf = Lnat + best * bestW;
-      const lane = Math.round(lf) === 3 && lf > 2.5 ? 3 : clamp(Math.round(lf), 0, 2);
-      out.push({ km, lane, lf, shift: lane === 3 ? 0 : lf - lane, truck, col: CAR_COLS[Math.floor(hash2(n, 3) * CAR_COLS.length)], brake: c.v < 45 || (bestW > 0.05 && bestW < 0.98), id: n + d * 1e6 });
-    }
+  if (!MAP.cars || MAP.carsG !== G) mapCarsInit();
+  const lo = Math.min(k0, k1), hi = Math.max(k0, k1), out = [];
+  for (const c of MAP.cars[d]) {
+    const km = kmOfS(d, c.s);
+    if (km < lo || km > hi) continue;
+    const lane = c.lf > 2.5 ? 3 : clamp(Math.round(c.lf), 0, 2);
+    out.push({ km, lane, lf: c.lf, shift: lane === 3 ? 0 : c.lf - lane, truck: c.truck, col: c.col, brake: c.brake, id: c.id });
   }
   return out;
 }
@@ -310,6 +422,7 @@ function drawGeo(ctx, now) {
     if (g.limit) parts.push(g.limit);
     if (g.closed.some(Boolean)) parts.push('✕');
     if (g.warn) parts.push(WARNINGS[g.warn].icon);
+    if (gEnde(g)) parts.push('ENDE');
     const cx = p.x + p.nx * 24 * s, cy = p.y + p.ny * 24 * s;
     if (parts.length) {
       const txt = parts.join(' ');
@@ -613,6 +726,14 @@ function drawTop(ctx, now) {
       if (l === 3) { const ts = tsfAt(d, g.km + (d === 0 ? 0.2 : -0.2)); if (G.tsf[ts.id].open) { ctx.strokeStyle = '#22c55e'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(xx, yy - s * 0.35); ctx.lineTo(xx, yy + s * 0.3); ctx.moveTo(xx - s * 0.25, yy + s * 0.05); ctx.lineTo(xx, yy + s * 0.3); ctx.lineTo(xx + s * 0.25, yy + s * 0.05); ctx.stroke(); } else { ctx.strokeStyle = '#ff3b30'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(xx - s * 0.3, yy - s * 0.3); ctx.lineTo(xx + s * 0.3, yy + s * 0.3); ctx.moveTo(xx + s * 0.3, yy - s * 0.3); ctx.lineTo(xx - s * 0.3, yy + s * 0.3); ctx.stroke(); } continue; }
       if (g.defect === l) { ctx.fillStyle = '#3a1416'; ctx.fillRect(xx - bw / 2, yy - s / 2, bw, s); continue; }
       if (g.closed[l]) { ctx.strokeStyle = '#ff3b30'; ctx.lineWidth = Math.max(1.4, s * 0.12); ctx.beginPath(); ctx.moveTo(xx - s * 0.32, yy - s * 0.35); ctx.lineTo(xx + s * 0.32, yy + s * 0.35); ctx.moveTo(xx + s * 0.32, yy - s * 0.35); ctx.lineTo(xx - s * 0.32, yy + s * 0.35); ctx.stroke(); }
+      else if (gEnde(g)) {
+        // Aufhebung: weißer Ring mit schrägen Streifen
+        const r = Math.min(bw, s) / 2 - 1.5;
+        ctx.save(); ctx.beginPath(); ctx.arc(xx, yy, r, 0, 7); ctx.clip();
+        ctx.strokeStyle = '#e8e8e8'; ctx.lineWidth = Math.max(0.8, r * 0.12);
+        for (let k = -2; k <= 2; k++) { const o = k * r * 0.36; ctx.beginPath(); ctx.moveTo(xx - r + o, yy + r + o); ctx.lineTo(xx + r + o, yy - r + o); ctx.stroke(); }
+        ctx.restore(); ctx.strokeStyle = '#e8e8e8'; ctx.lineWidth = Math.max(0.8, r * 0.1); ctx.beginPath(); ctx.arc(xx, yy, r, 0, 7); ctx.stroke();
+      }
       else if (g.limit) { const r = Math.min(bw, s) / 2 - 1; ctx.strokeStyle = '#ff3b30'; ctx.lineWidth = Math.max(1, r * 0.22); ctx.beginPath(); ctx.arc(xx, yy, r, 0, 7); ctx.stroke(); if (r > 5) { ctx.fillStyle = '#fff'; ctx.font = `700 ${Math.max(6, r * 0.95)}px ${FONT}`; ctx.textAlign = 'center'; ctx.fillText(String(g.limit), xx, yy + r * 0.35); } }
     }
     if (g.warn) {
@@ -778,7 +899,6 @@ function mapRender(realNow) {
   if (!G || !MAP.cv || UI.page !== 'lage') return;
   const dtReal = MAP.lastReal ? Math.min(0.1, (realNow - MAP.lastReal) / 1000) : 0;
   MAP.lastReal = realNow;
-  if (!G.paused) mapAdvance(dtReal * Math.min(G.speed, 3));
   if (!MAP.W || MAP.cv.width !== MAP.W * MAP.dpr) mapResize();
   const ctx = MAP.ctx;
   MAP.hits = [];
