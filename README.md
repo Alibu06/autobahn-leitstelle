@@ -43,3 +43,7 @@ python3 -m http.server
 ```
 
 Strecke, Orte und Ereignisse sind frei erfunden.
+
+## Lageentwicklung
+
+Einsätze entwickeln sich weiter. Per Funk kommen Entscheidungen mit Frist, zum Beispiel ein Landeplatz für den Rettungshubschrauber, schonende oder schnelle Bergung, Gaffer in der Gegenrichtung, ein Stauende hinter einer Kuppe, eine dichte Rettungsgasse, eine Wildschwein-Rotte, ein Lkw, der weiter Ladung verliert, eine Polizeisperre gegen Falschfahrer, die Lüftungsrichtung beim Tunnelbrand, auslaufendes Gefahrgut oder eine Familie im Pannenauto. Ohne Antwort tritt die schlechteste Folge ein. Manche Entscheidungen erzeugen eine „Einsatzbedingte Sperrung“, die du mit den Schilderbrücken absichern musst.

@@ -159,6 +159,7 @@ function cellEnvironment(d, j) {
   if (r.glatt) { capF *= 0.72; vF *= 0.62; risk *= 5; }
   if (G.weather.fog && m >= NET.fogZone.from && m <= NET.fogZone.to) { vF *= 0.72; capF *= 0.9; risk *= 2.5; }
   if (G.weather.type === 'regen') { capF *= 0.95; risk *= 1.2; }
+  if (r.oilUntil > G.time) { capF *= 0.95; risk *= 2.5; }
   if (inTunnel(m) && G.faults && G.faults.some((f) => f.kind === 'tunnel' && !f.fixed)) risk *= 1.8;
   if (G.major && G.major.type === 'sturm' && !G.major.done) { capF *= 0.95; risk *= 1.3; }
   return { capF, vF, risk, r, c, m };
@@ -192,7 +193,7 @@ function computeCellParams() {
     // Gegenrichtung: Gaffer
     for (const inc of G.incidents) {
       if (inc.ended || inc.d === d || !inc.blocks || !inc.blocks.length) continue;
-      if (Math.abs(inc.km - m) < 0.6 && inc.type === 'unfall') gaffer = Math.min(gaffer, 0.92);
+      if (Math.abs(inc.km - m) < 0.6 && inc.type === 'unfall' && !inc.data.sichtschutz) gaffer = Math.min(gaffer, inc.data.gaffRisk ? 0.85 : 0.92);
     }
     if (inTunnel(m) && G.tunnel.closed[d]) for (let l = 0; l < c.lanes; l++) blocked.add(l);
     c.blocked = [...blocked].filter((l) => l < c.lanes);

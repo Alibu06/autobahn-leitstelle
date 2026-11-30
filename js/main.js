@@ -20,6 +20,7 @@ function simStep() {
     stepAcceptance(1 / 60);
     cleanupIncidents();
     stepFeatures();
+    stepTwists();
   }
 }
 

@@ -847,6 +847,20 @@ function drawIncidentTop(ctx, Lo, inc, now, carL, carW, light) {
     if (inc.data.hazmat) { ctx.fillStyle = 'rgba(160,200,40,.25)'; ctx.beginPath(); ctx.ellipse(cx + dir * carL, Lo.laneY(inc.d, 1), carL * 3.5, lane * 1.6, 0, 0, 7); ctx.fill(); if (inc.data.fireCalled) drawCar(ctx, cx - dir * carL * 3, Lo.shY(inc.d), carL * 1.8, carW * 1.25, dir, '#c62828', false, light, true); }
     if (inc.phase === 'Bergung') { const tx = cx + dir * carL * 0.2, ty = Lo.laneY(inc.d, inc.blocks[inc.blocks.length - 1] || 0); drawCar(ctx, tx + dir * carL * 1.9, ty, carL * 2.1, carW * 1.15, dir, '#e2e5ea', false, light, true); ctx.fillStyle = '#c45a00'; ctx.fillRect(dir > 0 ? tx + carL * 1.9 - carL * 0.6 : tx - carL * 1.9, ty - carW * 0.55, carL * 0.6, carW * 1.1); if (blink) { ctx.fillStyle = 'rgba(255,176,0,.35)'; ctx.beginPath(); ctx.arc(tx + dir * carL * 1.6, ty, carW * 2, 0, 7); ctx.fill(); } }
     else if (inc.ext.tow && now2 < inc.ext.tow && now2 > inc.ext.tow - 6 * MIN && !inc.hidden) { const tx = cx - dir * carL * 8; drawCar(ctx, tx, Lo.shY(inc.d), carL * 2.1, carW * 1.1, dir, '#e2e5ea', false, light, true); ctx.fillStyle = blink ? 'rgba(255,176,0,.4)' : 'rgba(255,176,0,.1)'; ctx.beginPath(); ctx.arc(tx - dir * carL, Lo.shY(inc.d), carW * 2, 0, 7); ctx.fill(); }
+  } else if (inc.type === 'sperrung') {
+    // Streifenwagen quer, Leitkegel schräg davor, ggf. Hubschrauber
+    const ls = inc.blocks.slice().sort();
+    ls.forEach((l, i) => { if (i % 2 === 0 || i === ls.length - 1) drawPolice(ctx, cx - dir * carL * 0.4 * i, Lo.laneY(inc.d, l), carL, carW, dir, blinkF); });
+    ctx.fillStyle = '#ff7a00';
+    for (let i = 0; i < 9; i++) { const f = i / 8, l = ls[0] + (ls[ls.length - 1] - ls[0] + 1) * f - 0.5; const yy = Lo.laneY(inc.d, 0) + (Lo.laneY(inc.d, 1) - Lo.laneY(inc.d, 0)) * l; ctx.beginPath(); ctx.arc(cx - dir * carL * (2.5 + (1 - f) * 5), yy, 1.8, 0, 7); ctx.fill(); }
+    if (inc.data.heli) {
+      const hx = cx + dir * carL * 3.5, hy = (Lo.laneY(inc.d, 0) + Lo.laneY(inc.d, Math.max(...ls))) / 2;
+      ctx.fillStyle = '#f2c230'; ctx.beginPath(); ctx.ellipse(hx, hy, carL * 0.9, carW * 0.55, 0, 0, 7); ctx.fill();
+      ctx.fillRect(hx + dir * carL * 0.6, hy - 1.2, dir * carL * 1.1, 2.4);
+      ctx.strokeStyle = 'rgba(30,30,30,.7)'; ctx.lineWidth = 1.6; const a = now / 60;
+      ctx.beginPath(); for (let k = 0; k < 4; k++) { const ang = a + k * Math.PI / 2; ctx.moveTo(hx, hy); ctx.lineTo(hx + Math.cos(ang) * carL * 1.4, hy + Math.sin(ang) * carL * 1.4); } ctx.stroke();
+      ctx.font = `800 9px ${FONT}`; ctx.fillStyle = '#ffcf33'; ctx.textAlign = 'center'; ctx.fillText('H', hx, hy + 3);
+    }
   } else if (inc.type === 'panne') {
     drawCar(ctx, cx, cy, carL, carW, dir, '#5a626d', false, light, false);
     if (blink) { ctx.fillStyle = 'rgba(255,176,0,.55)'; ctx.beginPath(); ctx.arc(cx - dir * carL, cy, carW * 0.9, 0, 7); ctx.arc(cx, cy, carW * 0.9, 0, 7); ctx.fill(); }

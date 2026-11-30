@@ -102,6 +102,7 @@ function funkDetail(c) {
     }
   } else {
     h += `<div class="msg" style="margin-top:12px"><p>${esc(c.text)}</p></div>`;
+    if (c.twist && c.state === 'open') h += `<p class="warnTxt">Entscheidung nötig, Frist noch ${Math.max(0, Math.ceil((c.deadline - G.time) / MIN))} min. Ohne Antwort tritt die schlechteste Folge ein.</p>`;
     if (c.state === 'open' && c.options.length) h += `<div class="sect">Antwort</div><div class="row">${c.options.map((o, i) => btn(esc(o.label), 'callopt', { id: c.id, i }, i === 0 ? 'pri' : '')).join('')}</div>`;
     else if (c.result) h += `<div class="sect">Erledigt</div><p class="sub">${esc(c.result)}</p>`;
     if (c.incId) h += `<div class="row">${btn('Ereignis #' + c.incId + ' öffnen', 'sel', { kind: 'inc', id: c.incId }, 'sm')}</div>`;

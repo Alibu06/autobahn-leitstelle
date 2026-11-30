@@ -13,6 +13,7 @@ const INC_TYPES = {
   stau: { name: 'Stau', icon: '🚦', base: 20, prio: 6 },
   wartung: { name: 'Wartungsauftrag', icon: '🛠', base: 40, prio: 9 },
   baustelle: { name: 'Baustelle', icon: '🏗', base: 60, prio: 8 },
+  sperrung: { name: 'Einsatzbedingte Sperrung', icon: '🚓', base: 30, prio: 2 },
 };
 
 function incById(id) { return G.incidents.find((i) => i.id === id); }
@@ -35,6 +36,7 @@ function createIncident(type, o) {
       const start = rndInt(0, lanes - n);
       inc.blocks = Array.from({ length: n }, (_, i) => start + i);
       inc.severity = n === lanes ? 3 : n;
+      if (!o.hazmat && !o.follow && Math.random() < 0.04 && !inTunnel(o.km)) o = { ...o, hazmat: true };
       if (o.hazmat) { inc.blocks = Array.from({ length: lanes }, (_, i) => i); inc.severity = 3; inc.data.hazmat = true; }
       inc.ext.police = t + rnd(6, 13) * MIN;
       inc.ext.tow = inc.ext.police + rnd(14, 32) * MIN;
@@ -75,6 +77,12 @@ function createIncident(type, o) {
       break;
     }
     case 'nebel':
+      inc.phase = 'aktiv';
+      break;
+    case 'sperrung':
+      inc.blocks = o.blocks || Array.from({ length: lanes }, (_, i) => i);
+      inc.ext.until = t + o.mins * MIN;
+      inc.data.why = o.why; inc.data.heli = !!o.heli; inc.data.parent = o.parent || null;
       inc.phase = 'aktiv';
       break;
     case 'glaette':
@@ -150,6 +158,7 @@ function incTitle(inc) {
     case 'stau': return `Stau ${stauLen(inc).toFixed(0)} km`;
     case 'wartung': return inc.data.label;
     case 'glaette': return `Glätte ${NET.dirs[inc.d].name}`;
+    case 'sperrung': return `${inc.blocks.length >= lanes ? 'Vollsperrung' : 'Sperrung'}: ${inc.data.why}`;
     default: return T.name;
   }
 }
@@ -263,6 +272,11 @@ function measures(inc) {
       if (stauLen(inc) >= 3) rep();
       break;
     }
+    case 'sperrung': {
+      m.push(...gantryMeasures(inc, { close: inc.blocks, limit: 80, warn: ['unfall', 'gefahr'], closeW: 3 }));
+      rep();
+      break;
+    }
     case 'baustelle': {
       m.push(...gantryMeasures(inc, { close: inc.blocks, limit: 80, warn: ['baustelle'], closeW: 3, maxDist: 5 }));
       if (inc.data.detour) m.push(detourMeasure(inc, inc.data.detour));
@@ -353,6 +367,9 @@ function stepIncidents(dtH) {
         }
         if (inc.phase === 'Freigabe' && !G.tunnel.closed[inc.d]) endIncident(inc, 'Tunnel wieder freigegeben');
         break;
+      case 'sperrung':
+        if (now >= inc.ext.until) endIncident(inc, 'Sperrung aufgehoben');
+        break;
       case 'nebel':
         if (!G.weather.fog) endIncident(inc, 'Nebel hat sich aufgelöst');
         break;
@@ -419,10 +436,13 @@ function stepRisk(dtH) {
       case 'baustelle': rate = 0.15; break;
       case 'wild': rate = 0.3; break;
       case 'gegenstand': rate = 0.25; break;
+      case 'sperrung': rate = 0.3; break;
+      case 'falschfahrer': rate = 0; break;
       case 'stau': rate = 0.12 * clamp(stauLen(inc) / 2, 0.5, 2); break;
       case 'wartung': rate = inc.phase === 'Arbeiten' ? 0.2 : 0; break;
     }
     if ((inc.data.followCount || 0) >= 1 || inc.follow || busy >= 7) rate = 0;
+    if (inc.data.riskUntil > G.time) rate *= inc.data.riskX;
     if (rate > 0) {
       rate *= Math.pow(1 - 0.92 * f, 1.5) * dens * Math.sqrt(env.risk) * diff * (1.5 - 0.5 * G.accept / 100);
       if (chance(rate, dtH)) {
@@ -632,6 +652,7 @@ function reportText(inc, cancel) {
     case 'nebel': return `${NET.road} zwischen ${junctionName(19)} und ${junctionName(28)} in beiden Richtungen Sichtbehinderung durch Nebel, Sichtweite unter 50 Meter.`;
     case 'glaette': return `${head}: Gefahr durch Glätte. Bitte fahren Sie besonders vorsichtig.`;
     case 'stau': return `${head}: ${stauText(inc)}, ${sectionText(inc.d, cellMid(inc.d, inc.data.head))}.`;
+    case 'sperrung': return `${head} ${sectionText(inc.d, inc.km)}: ${inc.blocks.length >= lanes ? 'Vollsperrung' : 'Fahrstreifen gesperrt'} wegen eines Rettungseinsatzes.`;
     case 'baustelle': return `${head} zwischen km ${inc.data.from} und km ${inc.data.to}: Baustelle, ${inc.data.lanesClosed >= 3 ? 'Vollsperrung, bitte Umleitung nutzen' : inc.data.lanesClosed + ' Fahrstreifen gesperrt'}.`;
     default: return `${head}: Behinderung bei ${fmtKm(inc.km)}.`;
   }

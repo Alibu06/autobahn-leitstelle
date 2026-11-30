@@ -116,9 +116,15 @@ function updateEventList() {
 }
 
 // ---------- Lage: rechte Spalte (Funk + Fuhrpark) ----------
+function twistBox(inc) {
+  const c = G.calls.find((x) => x.twist && x.incId === inc.id && x.state === 'open');
+  if (!c) return '';
+  const left = Math.max(0, c.deadline - G.time), K = CALL_KINDS[c.kind] || CALL_KINDS.polizei;
+  return `<div class="twist"><div class="mh"><span class="av" style="background:${K.color}">${K.av}</span><b>Entscheidung nötig · ${esc(c.from)}</b><span class="tm ${left < MIN ? 'bad' : ''}">noch ${Math.floor(left / MIN)}:${String(Math.floor(left / 1000) % 60).padStart(2, '0')}</span></div><p>${esc(c.text)}</p><div class="row">${c.options.map((o, i) => btn(esc(o.label), 'callopt', { id: c.id, i }, 'sm' + (i === 0 ? ' pri' : ''))).join('')}</div></div>`;
+}
 function callCard(c, compact) {
   const K = CALL_KINDS[c.kind] || CALL_KINDS.polizei;
-  let h = `<div class="msg ${c.state === 'ringing' ? 'ring' : ''}"><div class="mh"><span class="av" style="background:${K.color}">${K.av}</span><b>${esc(c.from)}</b>${c.state === 'ringing' ? '<span class="tag red">klingelt</span>' : ''}<span class="tm">${fmtTime(c.t)}</span></div><p>${esc(c.text)}</p>`;
+  let h = `<div class="msg ${c.state === 'ringing' ? 'ring' : ''}"><div class="mh"><span class="av" style="background:${K.color}">${K.av}</span><b>${esc(c.from)}</b>${c.state === 'ringing' ? '<span class="tag red">klingelt</span>' : ''}${c.twist && c.state === 'open' ? `<span class="tag red">Frist ${Math.max(0, Math.ceil((c.deadline - G.time) / MIN))} min</span>` : ''}<span class="tm">${fmtTime(c.t)}</span></div><p>${esc(c.text)}</p>`;
   if (c.kind === 'sos' && c.state !== 'done' && c.state !== 'missed') h += `<div class="row">${btn(c.state === 'ringing' ? '☏ Annehmen' : 'Bearbeiten', 'call', { id: c.id }, 'sm pri')}</div>`;
   else if (c.state === 'open' && c.options.length) h += `<div class="row">${c.options.map((o, i) => btn(esc(o.label), 'callopt', { id: c.id, i }, 'sm' + (i === 0 ? ' pri' : ''))).join('')}</div>`;
   else if (c.result && !compact) h += `<p class="sub">${esc(c.result)}</p>`;
@@ -206,6 +212,7 @@ function extForces(inc) {
     f('ABS', '#64748b', 'Abschleppdienst Krämer', e.tow, inc.phase === 'Bergung' ? `Bergung läuft, noch ${Math.max(1, Math.round((e.clearAt - now) / MIN))} min` : 'fertig');
   }
   if (inc.type === 'panne') f('ABS', '#64748b', 'Abschleppdienst Krämer', e.tow, 'vor Ort');
+  if (inc.type === 'sperrung') { f('POL', '#3b82f6', inc.data.heli ? 'Polizei, Landeplatz Christoph 77' : 'Polizei sperrt die Fahrbahn', now, `noch ${Math.max(1, Math.round((e.until - now) / MIN))} min`); if (inc.data.parent) out.push(`<div class="row" style="margin-top:4px">${btn('Zum Einsatz #' + inc.data.parent, 'sel', { kind: 'inc', id: inc.data.parent }, 'sm')}</div>`); }
   if (inc.type === 'falschfahrer') f('POL', '#3b82f6', 'Autobahnpolizei', e.police, 'gestoppt', 'jagt den Falschfahrer');
   if (inc.type === 'tunnelbrand') f('FW', '#dc2626', 'Feuerwehr Haldenberg', e.fire, inc.phase === 'Löscharbeiten' ? `löscht, noch ${Math.max(1, Math.round((e.outAt - now) / MIN))} min${G.tunnel.vent ? '' : ' (ohne Lüftung langsamer)'}` : 'fertig');
   return out.join('');
@@ -240,6 +247,7 @@ function detailInc(inc) {
     if (inc.report.sent) h += `<p class="warnTxt">Die Verkehrsmeldung läuft noch!</p>` + btn('📻 Meldung aufheben', 'cancelrep', { id: inc.id }, 'pri');
     return h;
   }
+  h += twistBox(inc);
   h += incSteps(inc);
   if (inc.type === 'wartung' && inc.phase === 'offen') h += `<div style="margin:10px 0" class="sub">${esc(inc.data.label)} · ${laneName(G.cells[inc.d][cellOf(inc.d, inc.km)].lanes, inc.data.lane)} Fahrstreifen · Dauer ca. ${fmtDur(inc.work)} · offen seit ${fmtDur(G.time - inc.since)}${inc.data.plannedAt ? ` · <b>eingeplant ${fmtDate(inc.data.plannedAt)} ${fmtTime(inc.data.plannedAt)}</b>` : ''}</div><div class="row">${btn('Heute Nacht einplanen (20 Uhr)', 'planjob', { id: inc.id, v: 'nacht' }, 'pri')}${btn('Tagsüber (10 Uhr)', 'planjob', { id: inc.id, v: 'tag' })}</div>`;
   const ms = measures(inc);
@@ -383,6 +391,7 @@ function execOption(c, o) {
       if (inc) inc.data.extraOk = true;
       break;
     }
+    case 'twist': twistResolve(c, o.i, false); return;
     case 'tunnelall': G.tunnel.closed[o.d] = true; G.tunnel.vent = true; addLog('warn', `Tunnel Haldenberg, Röhre ${NET.dirs[o.d].name} gesperrt, Lüftung an.`); checkTunnelAch(o.d); break;
     case 'sball': setAllGantries(o.v); break;
     case 'crewswap': crewSwap(G.vehicles.find((v) => v.id === o.v)); break;
