@@ -8,97 +8,107 @@
 </head>
 <body>
 <div id="app">
-  <header id="topbar">
-    <div class="brand"><span class="shield">A 77</span><div><b>Autobahn-Leitstelle</b><small>Verkehrszentrale &amp; Autobahnmeisterei</small></div></div>
-    <div id="clock"></div>
-    <div id="weather"></div>
-    <div id="speed" class="row"></div>
-    <div id="stats"></div>
+  <header class="top">
+    <div class="logo"><span class="sh">A 77</span><div class="t">Autobahn-Leitstelle</div></div>
+    <div class="clock" id="clock"></div>
+    <span id="wchip"></span>
+    <div class="seg" id="speed"></div>
+    <div class="kpis" id="kpis"></div>
     <div class="tools">
-      <button data-act="save" title="Speichern">💾</button>
-      <button id="soundbtn" data-act="sound" title="Ton an/aus">🔊</button>
-      <button data-act="help" title="Hilfe">?</button>
-      <button data-act="menu" title="Hauptmenü">☰</button>
+      <button class="ib" data-act="save" title="Speichern">💾</button>
+      <button class="ib" id="soundbtn" data-act="sound" title="Ton an/aus">🔊</button>
+      <button class="ib" data-act="help" title="Hilfe">?</button>
     </div>
   </header>
 
-  <div id="mapwrap"><canvas id="map"></canvas><div id="tooltip"></div></div>
+  <nav class="rail" id="rail"></nav>
 
-  <main id="panels">
-    <section id="col-events">
-      <div id="evtabs" class="tabs"></div>
-      <div id="eventlist"></div>
-    </section>
-    <section id="col-detail">
-      <div id="detail"></div>
-    </section>
-    <section id="col-side">
-      <h2>Fuhrpark Meisterei</h2>
-      <div id="fleet"></div>
-      <h2>Tunnel &amp; Umleitungen</h2>
-      <div id="infra"></div>
-      <div id="logtabs" class="tabs"></div>
-      <div id="log"></div>
-    </section>
-  </main>
+  <div class="page" id="page-lage">
+    <div id="majorBanner"></div>
+    <div id="mapwrap">
+      <canvas id="map"></canvas>
+      <div id="mapui"></div>
+      <div id="tooltip"></div>
+    </div>
+    <div class="main">
+      <div class="col">
+        <div class="ch" id="lageHead"></div>
+        <div class="scroll"><div class="q" id="eventlist"></div></div>
+      </div>
+      <div class="col"><div class="scroll"><div class="insp" id="detail"></div></div></div>
+      <div class="col">
+        <div class="ch" id="sideHead"></div>
+        <div class="scroll" id="sidefeed"></div>
+      </div>
+    </div>
+  </div>
+  <div class="page hidden" id="page-funk"></div>
+  <div class="page hidden" id="page-technik"></div>
+  <div class="page hidden" id="page-meisterei"></div>
+  <div class="page hidden" id="page-planung"></div>
+  <div class="page hidden" id="page-bilanz"></div>
 </div>
 
 <div id="flash"></div>
+<div id="toasts"></div>
 
 <div id="start" class="overlay hidden">
-  <div class="card">
-    <div class="brand big"><span class="shield">A 77</span><div><b>Autobahn-Leitstelle</b><small>Verkehrszentrale &amp; Autobahnmeisterei</small></div></div>
+  <div class="modal">
+    <div class="startlogo"><span class="sh">A 77</span><div><b>Autobahn-Leitstelle</b><small>Verkehrszentrale &amp; Autobahnmeisterei</small></div></div>
     <p>Du betreust 40 Kilometer der A 77 zwischen Südheim und Nordstadt: mit dem Autobahnkreuz Lindenfeld, dem Tunnel Haldenberg und der Dauerbaustelle Feldkirch.
-      Schalte die Schilderbrücken, sende Verkehrsmeldungen, aktiviere Umleitungen und schicke die Fahrzeuge der Autobahnmeisterei raus.</p>
+      Schalte die Schilderbrücken, nimm Notrufe an, schick die Fahrzeuge der Autobahnmeisterei raus und halte im Dauerwinter die Fahrbahn frei.</p>
     <p class="muted">Keine Schichten, kein Spielende: Die Uhr läuft weiter, solange du willst. Der Spielstand wird automatisch im Browser gespeichert.</p>
-    <div id="continueBox"></div>
+    <div id="continueBox" style="margin:14px 0"></div>
     <h4>Neues Spiel</h4>
     <div class="row">
-      <button data-act="newgame" data-diff="0.6">Ruhig</button>
-      <button data-act="newgame" data-diff="1" class="green">Normal</button>
-      <button data-act="newgame" data-diff="1.6">Hektisch</button>
+      <button class="btn" data-act="newgame" data-diff="0.6">Ruhig</button>
+      <button class="btn pri" data-act="newgame" data-diff="1">Normal</button>
+      <button class="btn" data-act="newgame" data-diff="1.6">Hektisch</button>
     </div>
-    <div id="newConfirm" class="warnTxt"></div>
-    <p class="muted small">Ein originelles Spiel. Strecke, Orte und Ereignisse sind frei erfunden.</p>
+    <div id="newConfirm" class="warnTxt" style="margin-top:8px"></div>
+    <p class="faint" style="font-size:11.5px;margin-top:14px">Ein originelles Spiel. Strecke, Orte und Ereignisse sind frei erfunden.</p>
   </div>
 </div>
 
 <div id="help" class="overlay hidden">
-  <div class="card wide">
-    <h3>So funktioniert die Leitstelle</h3>
+  <div class="modal wide">
+    <h2>So funktioniert die Leitstelle</h2>
     <div class="cols">
       <div>
-        <h4>Die Karte</h4>
-        <p>Oben fährt der Verkehr Richtung Südheim (←), unten Richtung Nordstadt (→). Die Farbe zeigt die Geschwindigkeit:
-          <span class="chip g">frei</span> <span class="chip y">dicht</span> <span class="chip o">zäh</span> <span class="chip r">Stau</span>.
-          Der schmale Streifen am Rand zeigt den Fahrbahnzustand (hellblau = Glätte, weiß = Schnee).</p>
+        <h4>Lage und Karte</h4>
+        <p>Die Karte zeigt die ganze A 77. Die Farbe an der Strecke ist die Verkehrslage je Richtung: grün frei, gelb dicht, orange zäh, rot Stau. Mit dem Mausrad oder „Untersuchen“ zoomst du in die Draufsicht. Dort siehst du jedes Auto, die Schilderbrücken, Polizei, Abschleppwagen und den Zustand der Fahrbahn.</p>
         <h4>Schilderbrücken</h4>
-        <p>Die kleinen schwarzen Anzeigen über den Fahrstreifen sind Schilderbrücken. Anklicken, dann Tempolimit, Fahrstreifensperrung (✕) und Warnhinweis schalten. Eine Schaltung gilt bis zur nächsten Brücke.
-          Schalte nur, wenn es einen Grund gibt: Unnötige Limits senken die <b>Akzeptanz</b>, dann halten sich die Fahrer weniger daran.</p>
+        <p>Anklicken und Tempolimit, Fahrstreifensperrung (✕) und Warnhinweis schalten. Eine Schaltung gilt bis zur nächsten Brücke. Schalte nur mit Grund, sonst sinkt die <b>Akzeptanz</b>.</p>
         <h4>Ereignisse</h4>
-        <p>Links laufen Unfälle, Pannen, Tiere oder Gegenstände auf der Fahrbahn, Falschfahrer, Staus, Glätte, Nebel und Brände im Tunnel ein. Klick auf ein Ereignis zeigt die <b>Maßnahmenliste</b>. Je schneller du sie erfüllst, desto mehr Punkte und desto kleiner das Risiko für Folgeunfälle.</p>
+        <p>Links stehen alle Ereignisse. Klick drauf zeigt die <b>Maßnahmenliste</b>. Je schneller du sie erfüllst, desto mehr Punkte, Budget und desto weniger Folgeunfälle.</p>
+        <h4>Funk und Notrufe</h4>
+        <p>Notrufsäulen klingeln. Nimm sie an, stell Rückfragen oder prüf das Bild der Kamera. Manche Anrufe sind Fehlalarme. Übersehene Notrufe meldet später die Polizei, das kostet Punkte.</p>
       </div>
       <div>
         <h4>Autobahnmeisterei</h4>
-        <p><b>SF</b> Sicherungsfahrzeuge sichern Unfall- und Pannenstellen ab und reinigen nach der Bergung. <b>SK</b> Die Streckenkontrolle räumt Tiere und Gegenstände und inspiziert den Tunnel.
-          <b>WD</b> Streufahrzeuge fahren Streu-Umläufe gegen Glätte. Am besten vorbeugend, wenn Frost und Niederschlag angesagt sind. <b>AK</b> Die Arbeitskolonne erledigt Wartungsaufträge und sperrt dabei einen Fahrstreifen. Plane das außerhalb der Hauptverkehrszeit.</p>
-        <p>Fahrzeuge wenden nur an Anschlussstellen und stecken auch im Stau (etwas schneller über die Rettungsgasse).</p>
-        <h4>Verkehrsmeldungen &amp; Umleitungen</h4>
-        <p>Sende Verkehrsmeldungen für Ereignisse und <b>hebe sie wieder auf</b>, wenn alles vorbei ist. Veraltete Meldungen kosten Punkte. Bei Vollsperrung oder Tunnelsperrung eine Umleitung (U 9, U 19, U 28) aktivieren.</p>
+        <p><b>SF</b> Sicherungsfahrzeuge sichern Unfall- und Pannenstellen ab. <b>SK</b> Die Streckenkontrolle räumt, prüft Seitenstreifen und repariert Anlagen. <b>WD</b> Streufahrzeuge fahren Umläufe. Ungestreut wird die Fahrbahn bei Schneefall weiß und glatt. <b>AK</b> Die Arbeitskolonne erledigt Wartungsaufträge.</p>
+        <p>Die Leute werden müde, die Fahrzeuge verschleißen und das Salz geht aus. Unter „Meisterei“ planst du Wechsel, Werkstatt, Salz und Einkäufe.</p>
+        <h4>Technik und Planung</h4>
+        <p>Seitenstreifen freigeben, Auffahrten dosieren, Störungen reparieren. Baustellen und Sondertransporte planst du unter „Planung“, am besten nachts.</p>
         <h4>Steuerung</h4>
         <p>Leertaste: Pause · 1–5: Tempo (Echtzeit bis 60×) · Esc: Auswahl aufheben. Gespeichert wird automatisch.</p>
       </div>
     </div>
-    <button class="big" data-act="closehelp">Los geht's</button>
+    <div class="row" style="margin-top:16px"><button class="btn pri" data-act="closehelp">Los geht's</button></div>
   </div>
 </div>
+
+<div id="report" class="overlay hidden"><div class="modal" id="reportBox"></div></div>
 
 <script src="js/data.js"></script>
 <script src="js/sim.js"></script>
 <script src="js/events.js"></script>
 <script src="js/fleet.js"></script>
-<script src="js/render.js"></script>
+<script src="js/features.js"></script>
+<script src="js/cam.js"></script>
+<script src="js/map.js"></script>
 <script src="js/ui.js"></script>
+<script src="js/pages.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>

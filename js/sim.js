@@ -72,7 +72,7 @@ function newGame(difficulty) {
   const now = new Date();
   now.setSeconds(0, 0);
   G = {
-    version: 1,
+    version: 2,
     time: now.getTime(),
     speed: 10,
     paused: false,
@@ -109,6 +109,7 @@ function newGame(difficulty) {
   for (let i = 0; i < 40; i++) G.road.push({ wet: 0, snow: 0, glatt: false, treatedUntil: 0 });
   G.weather = initWeather();
   for (const f of FLEET) G.vehicles.push({ ...f, status: 'depot', d: 0, km: NET.depot.km, legs: [], task: null, wait: 0, work: 0 });
+  initExtensions(G);
   buildStatic();
   // Baustelle: feste Beschilderung vor der Dauerbaustelle
   for (const g of G.gantries) {
@@ -150,6 +151,8 @@ function cellEnvironment(d, j) {
   if (r.glatt) { capF *= 0.72; vF *= 0.62; risk *= 5; }
   if (G.weather.fog && m >= NET.fogZone.from && m <= NET.fogZone.to) { vF *= 0.72; capF *= 0.9; risk *= 2.5; }
   if (G.weather.type === 'regen') { capF *= 0.95; risk *= 1.2; }
+  if (inTunnel(m) && G.faults && G.faults.some((f) => f.kind === 'tunnel' && !f.fixed)) risk *= 1.8;
+  if (G.major && G.major.type === 'sturm' && !G.major.done) { capF *= 0.95; risk *= 1.3; }
   return { capF, vF, risk, r, c, m };
 }
 
@@ -164,12 +167,13 @@ function computeCellParams() {
     let limit = 0, gantryClosed = 0;
     if (g) {
       limit = g.limit;
-      for (let l = 0; l < c.lanes; l++) if (g.closed[l]) { blocked.add(l); gantryClosed++; }
+      for (let l = 0; l < c.lanes; l++) if (g.closed[l] && g.defect !== l) { blocked.add(l); gantryClosed++; }
     }
     let gaffer = 1;
     for (const inc of G.incidents) {
       if (inc.ended || inc.d !== d || !inc.blocks || !inc.blocks.length) continue;
-      if (cellOf(d, inc.km) !== j) continue;
+      if (inc.range) { if (m < Math.min(inc.range[0], inc.range[1]) || m > Math.max(inc.range[0], inc.range[1])) continue; }
+      else if (cellOf(d, inc.km) !== j) continue;
       for (const l of inc.blocks) if (l < c.lanes) blocked.add(l);
       if (!inc.secured) gaffer = Math.min(gaffer, 0.8);
       else gaffer = Math.min(gaffer, 0.9);
@@ -197,9 +201,20 @@ function computeCellParams() {
     else if (limit && limit <= 100) capF *= 1.03; // Harmonisierung
     if (inTunnel(m)) capF *= 0.92;
     if (inWorks(m)) capF *= 0.93;
+    // Seitenstreifenfreigabe
+    c.tsf = false; c.tsfBlocked = false;
+    const ts = tsfAt(d, m);
+    if (ts && G.tsf[ts.id].open) {
+      c.tsf = true;
+      if (G.incidents.some((i) => !i.ended && i.type === 'panne' && i.d === d && i.data.shoulder && cellOf(d, i.km) === j)) c.tsfBlocked = true;
+      if (G.road[Math.floor(m)].snow > 1.5) c.tsfBlocked = true;
+    }
+    // Sondertransport als langsames Hindernis
+    for (const t of G.transports) if (t.status === 'unterwegs' && t.d === d && cellOf(d, t.km) === j) { capF *= 0.72; vf = Math.min(vf, 95); }
+    if (inTunnel(m) && G.faults.some((f) => f.kind === 'tunnel' && !f.fixed)) capF *= 0.93;
     c.vf = vf;
-    c.cap = c.open * LANE_CAP * capF;
-    c.kj = c.lanes * JAM_DENS;
+    c.cap = (c.open + (c.tsf && !c.tsfBlocked ? 0.85 : 0)) * LANE_CAP * capF;
+    c.kj = (c.lanes + (c.tsf ? 1 : 0)) * JAM_DENS;
     c.vref = (inTunnel(m) || inWorks(m)) ? 80 : 125;
   }
 }
@@ -210,11 +225,11 @@ function stepTraffic(dtH, warmup) {
   const diverted = {};
   for (let d = 0; d < 2; d++) {
     const cells = G.cells[d];
-    const S = cells.map((c) => Math.min(c.vf * c.k, c.cap));
+    const S = cells.map((c) => { const kc = c.cap / Math.max(20, c.vf); return Math.min(c.vf * c.k, c.cap * (c.k > kc * 1.25 ? 0.97 : 1)); });
     const R = cells.map((c) => Math.max(0, Math.min(c.cap, WAVE * (c.kj - c.k))));
     const inflow = new Array(40).fill(0), outflow = new Array(40).fill(0);
     // Zufluss am Streckenanfang
-    const dem = PEAK_THROUGH[d] * p * dirBias(d, h);
+    const dem = PEAK_THROUGH[d] * p * dirBias(d, h) * demandBoost(d, null);
     {
       const want = dem + G.entryQ[d] / dtH;
       const f = Math.min(want, R[0]);
@@ -226,7 +241,7 @@ function stepTraffic(dtH, warmup) {
       let off = 0, rampDem = 0, detourOff = 0;
       if (jn) {
         off = jn.off[d];
-        rampDem = jn.on[d] * p * dirBias(d, h);
+        rampDem = jn.on[d] * p * dirBias(d, h) * demandBoost(d, jn.km);
         // Umleitung: zusätzlicher Abfluss am Beginn, Wiedereinfädeln am Ende
         for (const u of NET.detours) {
           const st = G.detours[u.id];
@@ -243,8 +258,16 @@ function stepTraffic(dtH, warmup) {
       const totOff = Math.min(0.98, off + detourOff * (1 - off));
       const key = jn ? jn.km : null;
       const rq = key != null ? (G.rampQ[d][key] || 0) : 0;
-      const rampWant = jn ? Math.min(rampDem + rq / dtH, 1700) : 0;
+      let rampWant = jn ? Math.min(rampDem + rq / dtH, 1700) : 0;
       const mainWant = S[b - 1] * (1 - totOff);
+      const meter = jn ? rampMeterAt(d, jn.km) : null;
+      if (meter) {
+        meter.active = true;
+        let allow;
+        if (meter.mode === 'auto') { const occ = cells[b].k / Math.max(1, cells[b].cap / Math.max(20, cells[b].vf)); allow = clamp((R[b] * 0.96 - mainWant) * (occ > 0.9 ? 0.6 : 1), 240, 1500); meter.green = Math.round(clamp(allow / 170, 2, 10)); }
+        else allow = 1700 * meter.green / 10 * 0.62;
+        rampWant = Math.min(rampWant, allow);
+      }
       let main = mainWant, ramp = rampWant;
       if (main + ramp > R[b]) {
         ramp = Math.min(rampWant, R[b] * 0.3);
@@ -318,6 +341,7 @@ function seasonTemp(t) {
   const dt = new Date(t);
   const m = dt.getMonth();
   const h = dt.getHours() + dt.getMinutes() / 60;
+  if (G.settings && G.settings.winter) return -2.2 + 3.2 * Math.sin((h - 9) / 24 * 2 * Math.PI);
   return MONTH_TEMP[m] + 4.5 * Math.sin((h - 9) / 24 * 2 * Math.PI);
 }
 function initWeather() {
@@ -328,11 +352,11 @@ function initWeather() {
 }
 function nextWeatherType(temp) {
   const m = new Date(G.time).getMonth();
-  const winter = m <= 1 || m >= 10;
+  const winter = m <= 1 || m >= 10 || (G.settings && G.settings.winter);
   const summer = m >= 5 && m <= 7;
   const r = Math.random();
   let type;
-  if (winter) type = r < 0.3 ? 'klar' : r < 0.6 ? 'bewoelkt' : r < 0.8 ? 'niederschlag' : 'niederschlag';
+  if (winter) type = r < 0.25 ? 'klar' : r < 0.6 ? 'bewoelkt' : 'niederschlag';
   else if (summer) type = r < 0.5 ? 'klar' : r < 0.78 ? 'bewoelkt' : 'niederschlag';
   else type = r < 0.35 ? 'klar' : r < 0.68 ? 'bewoelkt' : 'niederschlag';
   return type;
@@ -357,11 +381,11 @@ function stepWeather(dtH) {
     w.forecast = nextWeatherType(w.temp);
     if (w.forecast === 'niederschlag' && w.temp < 2.5) addLog('warn', 'Wetterdienst: In den nächsten Stunden Niederschlag bei Frost möglich. Vorbeugendes Streuen empfohlen.');
   }
-  if (w.type === 'regen' && w.temp <= 0.5) w.type = 'schnee';
+  if (w.type === 'regen' && w.temp <= 0.5 && !w.freezingRain) w.type = 'schnee';
   if (w.type === 'schnee' && w.temp > 2) w.type = 'regen';
   // Nebel (Herbst/Winter, früh morgens)
   const dt = new Date(G.time), hh = dt.getHours(), mo = dt.getMonth();
-  if (!w.fog && (mo >= 8 || mo <= 2) && hh >= 3 && hh < 9 && w.type !== 'regen' && chance(0.12 * G.difficulty, dtH)) {
+  if (!w.fog && (mo >= 8 || mo <= 2 || G.settings.winter) && hh >= 3 && hh < 9 && w.type !== 'regen' && chance(0.12 * G.difficulty, dtH)) {
     w.fog = true; w.fogUntil = G.time + rnd(1.5, 3.5) * HOUR;
     createIncident('nebel', { d: 0, km: (NET.fogZone.from + NET.fogZone.to) / 2 });
   }
@@ -375,9 +399,9 @@ function stepWeather(dtH) {
     else if (w.type === 'schnee') { r.wet = Math.min(1, r.wet + dtH * 2); if (!treated) r.snow = Math.min(10, r.snow + dtH * 2.5); else r.snow = Math.max(0, r.snow - dtH * 4); }
     else { r.wet = Math.max(0, r.wet - dtH * (w.temp > 5 ? 0.8 : 0.35)); r.snow = Math.max(0, r.snow - dtH * (w.temp > 1 ? 3 : 0.2)); }
     if (treated && w.type === 'schnee') r.treatedUntil -= dtH * HOUR * 0.6; // Schnee verbraucht Salz schneller
-    const freezing = w.temp <= 0.5 + (i >= 23 && i < 26 ? -1.5 : 0) + (i % 7 === 3 ? 0.8 : 0); // Brücken frieren früher
+    const freezing = w.freezingRain || w.temp <= 0.5 + (i >= 23 && i < 26 ? -1.5 : 0) + (i % 7 === 3 ? 0.8 : 0); // Brücken frieren früher
     if (!treated && freezing && (r.wet > 0.35 || r.snow > 0.3)) {
-      if (!r.glatt && Math.random() < dtH * 3) r.glatt = true;
+      if (!r.glatt && Math.random() < dtH * (w.freezingRain ? 16 : 3)) r.glatt = true;
     }
     if (r.glatt && (treated || w.temp > 1.8)) r.glatt = false;
     if (inTunnel(i + 0.5)) { r.glatt = false; r.snow = 0; }

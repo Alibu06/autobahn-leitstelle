@@ -80,6 +80,7 @@ const FLEET = [
 const GRIT_ROUTES = {
   nord: { label: 'Umlauf Nord (km 9–40, beide Richtungen)', legs: [{ d: 0, to: 40 }, { d: 1, to: 9 }] },
   sued: { label: 'Umlauf Süd (km 0–9, beide Richtungen)', legs: [{ d: 1, to: 0 }, { d: 0, to: 9 }] },
+  mitte: { label: 'Umlauf Mitte (km 9–23, beide Richtungen)', legs: [{ d: 0, to: 23 }, { d: 1, to: 9 }] },
 };
 
 const JOB_KINDS = [
@@ -108,3 +109,118 @@ function sectionText(d, km) {
   if (before === after) return 'bei ' + before.name;
   return d === 0 ? `zwischen ${before.name} und ${after.name}` : `zwischen ${after.name} und ${before.name}`;
 }
+
+// ================= Erweiterungen =================
+
+// Kameras (Blick in Fahrtrichtung d). gap: Lücke, die man mit einer neuen Kamera schließen kann
+const CAMERAS = [
+  { id: 'K-02', km: 2.2, d: 0, name: 'OSTRACH SÜD' },
+  { id: 'K-05', km: 5.6, d: 1, name: 'BIRKENAU OST' },
+  { id: 'K-08', km: 8.6, d: 0, name: 'MEISTEREI' },
+  { id: 'K-12', km: 12.0, d: 0, name: 'LINDENFELD WEST' },
+  { id: 'K-14', km: 14.4, d: 1, name: 'AK LINDENFELD' },
+  { id: 'K-16', km: 16.2, d: 0, name: 'LINDENFELD NORD' },
+  { id: 'K-18', km: 18.2, d: 0, name: 'WEILERTAL SÜD' },
+  { id: 'K-21', km: 21.2, d: 0, name: 'HALDENBERG WEST' },
+  { id: 'K-22', km: 22.4, d: 1, name: 'TUNNEL PORTAL S' },
+  { id: 'K-25', km: 25.0, d: 0, name: 'TUNNEL MITTE' },
+  { id: 'K-27', km: 27.0, d: 1, name: 'TUNNEL PORTAL N' },
+  { id: 'K-29', km: 29.2, d: 0, name: 'HALDENBERG OST' },
+  { id: 'K-37', km: 36.8, d: 1, name: 'FELDKIRCH' },
+  { id: 'K-39', km: 39.0, d: 0, name: 'AD NORDSTADT' },
+];
+const CAMERA_SHOP = { id: 'K-32', km: 32.4, d: 0, name: 'BAUSTELLE FELDKIRCH' };
+const CAM_RANGE = 1.6; // km in Blickrichtung
+
+// Notrufsäulen alle 2 km je Seite (Nummer = "km-Nr")
+const SOS_STEP = 2;
+function sosId(d, km) { const n = Math.round(km / SOS_STEP); return `${String(n * 2).padStart(2, '0')}-${String(d === 0 ? n * 2 + 1 : n * 2 + 2).padStart(2, '0')}`; }
+
+// Seitenstreifenfreigabe: Abschnitte in Fahrtrichtung
+const TSF_SECTIONS = [
+  { id: 'TSF1', d: 0, from: 9, to: 14, name: 'Birkenau → Lindenfeld' },
+  { id: 'TSF2', d: 0, from: 14, to: 19, name: 'Lindenfeld → Weilertal' },
+  { id: 'TSF3', d: 1, from: 36, to: 28, name: 'Feldkirch → Haldenberg' },
+  { id: 'TSF4', d: 1, from: 19, to: 14, name: 'Weilertal → Lindenfeld' },
+];
+const TSF_CHECK_VALID = 90 * 60000; // Prüffahrt gilt 90 Minuten
+
+// Rampendosierung (nicht am Autobahnkreuz)
+const RAMP_METERS = [
+  { id: 'R3-0', km: 3, d: 0 }, { id: 'R9-0', km: 9, d: 0 }, { id: 'R19-0', km: 19, d: 0 }, { id: 'R28-0', km: 28, d: 0 }, { id: 'R36-0', km: 36, d: 0 },
+  { id: 'R36-1', km: 36, d: 1 }, { id: 'R28-1', km: 28, d: 1 }, { id: 'R19-1', km: 19, d: 1 }, { id: 'R9-1', km: 9, d: 1 }, { id: 'R3-1', km: 3, d: 1 },
+];
+
+// Glättemeldeanlagen (Sensoren)
+const ICE_SENSORS = [{ id: 'GMA-06', km: 6 }, { id: 'GMA-17', km: 17 }, { id: 'GMA-30', km: 30 }, { id: 'GMA-38', km: 38 }];
+
+// Einkauf
+const SHOP = [
+  { id: 'sf3', label: '3. Sicherungsfahrzeug', sub: 'mit fahrbarer Absperrtafel', price: 42000 },
+  { id: 'wd3', label: '3. Streufahrzeug', sub: 'eigener Umlauf Mitte', price: 55000 },
+  { id: 'kran', label: 'Bergekran', sub: 'Lkw-Unfälle schneller räumen', price: 68000 },
+  { id: 'cam', label: 'Neue Kamera', sub: 'Lücke km 30–34 schließen', price: 6500 },
+  { id: 'springer', label: 'Springer einstellen', sub: '+1 Fahrerwechsel pro Tag', price: 15000 },
+  { id: 'silo', label: 'Silo erweitern', sub: '+150 t Salz-Lagerplatz', price: 24000 },
+];
+const SALT_ORDER = { t: 100, price: 9500, hours: 6 };
+const DAILY_BUDGET = 3100;
+const CREW_NAMES = ['Jonas', 'Mehmet', 'Laura', 'Piotr', 'Sandra', 'Kai', 'Elif', 'Tobias', 'Nina', 'Ömer', 'Lea', 'Marco', 'Svenja', 'Dario', 'Ines', 'Ralf'];
+
+// Störungen an Anlagen
+const FAULT_KINDS = {
+  sb: { label: 'Schilderbrücke · Anzeige defekt', prio: 'MITTEL', sk: [30, 500], firm: [3, 1200] },
+  cam: { label: 'Kamera · kein Signal', prio: 'NIEDRIG', sk: [20, 300], firm: [4, 900] },
+  tunnel: { label: 'Tunnelbeleuchtung gestört', prio: 'HOCH', sk: [40, 800], firm: [10, 2400] },
+  gma: { label: 'Glättemeldeanlage · Sensor gestört', prio: 'MITTEL', sk: null, firm: [4, 1500] },
+  sos: { label: 'Notrufsäule gestört', prio: 'NIEDRIG', sk: [25, 300], firm: [6, 700] },
+  ramp: { label: 'Zuflussampel ausgefallen', prio: 'MITTEL', sk: [25, 400], firm: [5, 1100] },
+};
+
+// Großlagen
+const MAJOR_TYPES = {
+  blitzeis: { name: 'Blitzeis auf der ganzen Strecke', sub: 'Gefrierender Regen', hours: [2, 3], reward: [400, 15000] },
+  sturm: { name: 'Sturm mit umgestürzten Bäumen', sub: 'Orkanböen bis 110 km/h', hours: [2, 3], reward: [350, 12000] },
+  ferien: { name: 'Ferienbeginn', sub: 'Reiseverkehr Richtung Süden und Norden', hours: [5, 6], reward: [300, 10000] },
+  gefahrgut: { name: 'Gefahrgutunfall', sub: 'Tanklastzug, Ladung tritt aus', hours: [2.5, 3.5], reward: [450, 16000] },
+  event: { name: 'Großveranstaltung in Nordstadt', sub: 'Konzert im Stadion, 45 000 Besucher', hours: [4, 5], reward: [300, 9000] },
+};
+
+// Baustellen-Projekte (Planung)
+const PROJECTS = [
+  { kind: 'fahrbahn', label: 'Fahrbahnerneuerung', len: 2, hours: 8, base: 3200 },
+  { kind: 'bruecke', label: 'Brückenprüfung', len: 1, hours: 5, base: 2200 },
+  { kind: 'schutzplanke', label: 'Schutzplanke erneuern', len: 2, hours: 6, base: 2600 },
+  { kind: 'fugen', label: 'Fahrbahnfugen sanieren', len: 1, hours: 6, base: 2800 },
+];
+
+// Sondertransporte
+const ST_CARGO = ['Kranteile für Windpark Nordstadt', 'Transformator für Umspannwerk Lindenfeld', 'Rotorblatt für Windpark Haldenberg', 'Brückenträger für B 31', 'Maschinenteil für Werk Feldkirch'];
+
+// Erfolge
+const ACHIEVEMENTS = [
+  { id: 'salz', icon: '❄', title: 'Salzkönig', desc: 'Eine Frostnacht (22–6 Uhr) ohne Glätteunfall' },
+  { id: 'absicherung', icon: '🛡', title: 'Erste Absicherung', desc: 'Eine Unfallstelle in unter 10 min abgesichert' },
+  { id: 'meldungen', icon: '📻', title: 'Gut informiert', desc: '50 Verkehrsmeldungen gesendet', goal: 50 },
+  { id: 'geist', icon: '⛔', title: 'Geisterjäger', desc: 'Falschfahrer innerhalb 1 Minute gemeldet' },
+  { id: 'schwer', icon: '🚚', title: 'Schwertransport', desc: '5 Sondertransporte ohne Zwischenfall', goal: 5 },
+  { id: 'nacht', icon: '🏗', title: 'Nachtschicht-Planer', desc: '10 Baustellen nachts erledigt', goal: 10 },
+  { id: 'tunnel', icon: '🔥', title: 'Tunnelprofi', desc: 'Tunnelbrand: Röhre in unter 2 min gesperrt' },
+  { id: 'dauer', icon: '🏆', title: 'Dauerläufer', desc: '7 Spieltage am Stück', goal: 7 },
+  { id: 'grosslage', icon: '⚡', title: 'Krisenmanager', desc: 'Eine Großlage mit allen Zielen geschafft' },
+  { id: 'grosslage3', icon: '🎖', title: 'Krisenstab', desc: '3 Großlagen mit allen Zielen geschafft', goal: 3 },
+  { id: 'tsf', icon: '➕', title: 'Vierspurig', desc: 'Seitenstreifen 10 Stunden freigegeben', goal: 10 },
+  { id: 'rampe', icon: '🚦', title: 'Dosiert', desc: 'Rampendosierung 10 Stunden im Einsatz', goal: 10 },
+  { id: 'note_a', icon: '🅰', title: 'Einser-Schüler', desc: 'Tagesnote A oder besser' },
+  { id: 'kamera', icon: '📷', title: 'Adlerauge', desc: '20 Notrufe per Kamera geprüft', goal: 20 },
+  { id: 'fehlalarm', icon: '🧐', title: 'Durchschaut', desc: '5 Fehlalarme richtig erkannt', goal: 5 },
+  { id: 'reparatur', icon: '🔧', title: 'Schrauber', desc: '15 Störungen behoben', goal: 15 },
+  { id: 'budget', icon: '💶', title: 'Kassenwart', desc: '100 000 € Budget auf dem Konto' },
+  { id: 'flotte', icon: '⛟', title: 'Fuhrparkchef', desc: 'Ein neues Fahrzeug gekauft' },
+  { id: 'ohnestau', icon: '🟢', title: 'Freie Fahrt', desc: 'Ein Berufsverkehr (6–9 Uhr) ohne Stau über 2 km' },
+  { id: 'punkte', icon: '⭐', title: 'Punktesammler', desc: '10 000 Punkte insgesamt', goal: 10000 },
+  { id: 'folgefrei', icon: '🧯', title: 'Folgenlos', desc: 'Ein Spieltag ohne Folgeunfall mit mind. 5 Unfällen' },
+  { id: 'streuer', icon: '🧂', title: 'Streuweltmeister', desc: '1 000 t Salz gestreut', goal: 1000 },
+  { id: 'ausgeruht', icon: '☕', title: 'Gute Chefin, guter Chef', desc: '10 Fahrerwechsel eingeplant', goal: 10 },
+  { id: 'akzeptanz', icon: '🤝', title: 'Vertrauenssache', desc: '24 Stunden Akzeptanz über 95 %', goal: 24 },
+];

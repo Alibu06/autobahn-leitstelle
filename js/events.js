@@ -12,16 +12,18 @@ const INC_TYPES = {
   glaette: { name: 'Glätte', icon: '❄', base: 50, prio: 3 },
   stau: { name: 'Stau', icon: '🚦', base: 20, prio: 6 },
   wartung: { name: 'Wartungsauftrag', icon: '🛠', base: 40, prio: 9 },
+  baustelle: { name: 'Baustelle', icon: '🏗', base: 60, prio: 8 },
 };
 
 function incById(id) { return G.incidents.find((i) => i.id === id); }
 function activeIncidents() { return G.incidents.filter((i) => !i.ended); }
+function knownIncidents() { return G.incidents.filter((i) => !i.ended && !i.hidden); }
 
 function createIncident(type, o) {
   const inc = {
     id: G.nextId++, type, d: o.d, km: o.km, since: G.time, blocks: [], secured: false,
     report: { sent: false, at: 0 }, ended: false, endedAt: 0, phase: 'neu', ext: {}, work: 0,
-    sc: { sum: 0, n: 0 }, follow: !!o.follow, seen: false, data: {},
+    sc: { sum: 0, n: 0 }, follow: !!o.follow, seen: false, data: {}, hidden: !!o.hidden, src: o.src || null,
   };
   const lanes = G.cells[o.d][cellOf(o.d, o.km)].lanes;
   const t = G.time;
@@ -33,9 +35,10 @@ function createIncident(type, o) {
       const start = rndInt(0, lanes - n);
       inc.blocks = Array.from({ length: n }, (_, i) => start + i);
       inc.severity = n === lanes ? 3 : n;
+      if (o.hazmat) { inc.blocks = Array.from({ length: lanes }, (_, i) => i); inc.severity = 3; inc.data.hazmat = true; }
       inc.ext.police = t + rnd(6, 13) * MIN;
       inc.ext.tow = inc.ext.police + rnd(14, 32) * MIN;
-      inc.ext.clear = rnd(10, 25 + inc.severity * 8) * MIN;
+      inc.ext.clear = rnd(10, 25 + inc.severity * 8) * MIN * (inc.severity >= 2 && G.upgrades.kran ? 0.62 : 1) * (o.hazmat ? 4 : 1);
       if (inc.severity >= 2) inc.ext.rescue = t + rnd(7, 12) * MIN;
       inc.phase = 'erstmeldung';
       break;
@@ -53,7 +56,8 @@ function createIncident(type, o) {
       inc.blocks = [rndInt(0, lanes - 1)];
       inc.work = (type === 'wild' ? rnd(7, 12) : rnd(4, 8)) * MIN;
       inc.phase = 'Räumung erforderlich';
-      inc.data.what = type === 'wild' ? pick(['Reh', 'Wildschwein', 'Fuchs', 'Reh']) : pick(['Ladungsteile', 'Reifenteile', 'Holzpalette', 'Matratze', 'Auspuffteil']);
+      inc.data.what = o.what || (type === 'wild' ? pick(['Reh', 'Wildschwein', 'Fuchs', 'Reh']) : pick(['Ladungsteile', 'Reifenteile', 'Holzpalette', 'Matratze', 'Auspuffteil']));
+      if (o.what === 'umgestürzter Baum') { inc.work = rnd(14, 24) * MIN; inc.blocks = lanes > 2 ? [rndInt(1, 2), 2].filter((v, i, a) => a.indexOf(v) === i) : [1]; }
       break;
     }
     case 'falschfahrer': {
@@ -81,6 +85,16 @@ function createIncident(type, o) {
       inc.data = { tail: o.tail, head: o.head, miss: 0, maxLen: 0 };
       inc.phase = 'aktiv';
       break;
+    case 'baustelle': {
+      const pr = o.project;
+      inc.range = [pr.from, pr.to];
+      inc.data = { label: pr.label, how: pr.how, lanesClosed: pr.lanesClosed, hours: pr.hours, night: pr.night, cost: pr.cost, from: pr.from, to: pr.to, kind: pr.kind };
+      inc.blocks = Array.from({ length: pr.lanesClosed }, (_, i) => lanes - 1 - i).reverse();
+      inc.work = pr.hours * HOUR;
+      inc.phase = 'Arbeiten';
+      if (pr.lanesClosed >= lanes) { const u = NET.detours.find((x) => (pr.from + pr.to) / 2 > Math.min(x.a, x.b) && (pr.from + pr.to) / 2 < Math.max(x.a, x.b)); inc.data.detour = u ? u.id : null; }
+      break;
+    }
     case 'wartung': {
       const jk = o.job;
       inc.data = { kind: jk.kind, label: jk.label, lane: jk.lane != null ? jk.lane : lanes - 1, hours: rnd(jk.hours[0], jk.hours[1]) };
@@ -90,8 +104,17 @@ function createIncident(type, o) {
     }
   }
   G.incidents.push(inc);
+  if (type === 'unfall') { G.stats.accidents++; G.today.acc++; }
+  if (inc.follow) { G.stats.follow++; G.today.follow++; addScore(-60, 'Folgeunfall'); }
+  if (inc.hidden) return inc;
+  announceIncident(inc);
+  return inc;
+}
+
+function announceIncident(inc) {
+  const type = inc.type;
+  if (type === 'baustelle') { addLog('info', `Baustelle #${inc.id} eingerichtet: ${inc.data.label}, ${NET.dirs[inc.d].name} km ${inc.data.from}–${inc.data.to}.`); return; }
   if (type !== 'wartung' && type !== 'stau') {
-    G.stats.accidents += type === 'unfall' ? 1 : 0;
     const where = type === 'nebel' ? `${NET.road} km ${NET.fogZone.from}–${NET.fogZone.to}, beide Richtungen` : `${NET.road} ${NET.dirs[inc.d].name}, ${fmtKm(inc.km)}`;
     addLog(prioLevel(inc), `${inc.follow ? 'FOLGEUNFALL! ' : ''}${incTitle(inc)} – ${where}`);
     beep(INC_TYPES[type].prio <= 2 ? 2 : 1);
@@ -100,8 +123,17 @@ function createIncident(type, o) {
   } else {
     addLog('info', `Neuer Wartungsauftrag: ${inc.data.label}, ${NET.dirs[inc.d].name} ${fmtKm(inc.km)}`);
   }
-  if (inc.follow) { G.stats.follow++; addScore(-60, 'Folgeunfall'); }
-  return inc;
+}
+
+// verdecktes Ereignis bekannt machen (Notruf beantwortet, Kamera, Polizei)
+function revealIncident(inc, how) {
+  if (!inc || !inc.hidden) return;
+  inc.hidden = false;
+  const dl = G.time - inc.since;
+  for (const k of ['police', 'tow', 'rescue', 'fire']) if (inc.ext[k]) inc.ext[k] += dl;
+  inc.data.revealedAt = G.time;
+  inc.data.revealHow = how;
+  announceIncident(inc);
 }
 
 function prioLevel(inc) { return INC_TYPES[inc.type].prio <= 2 ? 'alarm' : 'warn'; }
@@ -110,7 +142,8 @@ function incTitle(inc) {
   const T = INC_TYPES[inc.type];
   const lanes = G.cells[inc.d] ? G.cells[inc.d][cellOf(inc.d, inc.km)].lanes : 3;
   switch (inc.type) {
-    case 'unfall': return inc.severity === 3 ? 'Unfall – Vollsperrung' : `Unfall, ${inc.blocks.length} Fahrstreifen blockiert`;
+    case 'unfall': return inc.data.hazmat ? 'Gefahrgutunfall – Vollsperrung' : inc.severity === 3 ? 'Unfall – Vollsperrung' : `Unfall, ${inc.blocks.length} Fahrstreifen blockiert`;
+    case 'baustelle': return `${inc.data.label} km ${inc.data.from}–${inc.data.to}`;
     case 'panne': return inc.data.shoulder ? 'Pannenfahrzeug auf Standstreifen' : 'Pannenfahrzeug auf rechtem Fahrstreifen';
     case 'wild': return `${inc.data.what} auf Fahrbahn (${laneName(lanes, inc.blocks[0])} Fahrstreifen)`;
     case 'gegenstand': return `${inc.data.what} auf Fahrbahn (${laneName(lanes, inc.blocks[0])} Fahrstreifen)`;
@@ -129,6 +162,8 @@ function stauText(inc) {
 
 function addScore(p, why) {
   G.stats.score += p;
+  if (G.today) G.today.pts += p;
+  if (p > 0 && G.budget != null) G.budget += Math.round(p * 12);
   if (why) addLog(p >= 0 ? 'good' : 'bad', `${p >= 0 ? '+' : ''}${Math.round(p)} Punkte: ${why}`);
 }
 
@@ -140,7 +175,8 @@ function vehiclesFor(inc) { return G.vehicles.filter((v) => v.task && v.task.inc
 
 function gantryMeasures(inc, opts) {
   const res = [];
-  const g = upstreamGantry(inc.d, inc.km, 1, opts.maxDist || 5);
+  let g = upstreamGantry(inc.d, inc.km, 1, opts.maxDist || 5);
+  if (g && opts.close && opts.close.includes(g.defect)) { const g2 = upstreamGantry(inc.d, inc.km, 2, 8); if (g2) g = g2; }
   if (!g) { res.push({ label: 'Keine Schilderbrücke vor der Stelle', ok: true, w: 0 }); return res; }
   if (opts.close) {
     const lanes = lanesAtGantry(g);
@@ -163,11 +199,16 @@ function measures(inc) {
       m.push({ label: 'Sicherungsfahrzeug vor Ort', ok: secured, w: 3 });
       m.push(...gantryMeasures(inc, { close: inc.blocks, limit: 80, warn: ['unfall', 'stau', 'gefahr'] }));
       if (inc.severity === 3) m.push(detourMeasure(inc));
+      if (inc.data.hazmat) m.push({ label: 'Feuerwehr (Gefahrgutzug) angefordert', ok: !!inc.data.fireCalled, w: 2, firecall: true });
       rep();
       break;
     }
     case 'panne':
-      if (inc.data.shoulder) { rep(1); m.push(...gantryMeasures(inc, { warn: ['gefahr', 'unfall'] })); break; }
+      if (inc.data.shoulder) {
+        const ts = tsfAt(inc.d, inc.km);
+        if (ts && (G.tsf[ts.id].open || inc.data.tsfWas)) { inc.data.tsfWas = true; m.push({ label: `Seitenstreifen ${ts.id} schließen (Panne steht drauf!)`, ok: !G.tsf[ts.id].open, w: 4, tsf: ts.id }); }
+        rep(1); m.push(...gantryMeasures(inc, { warn: ['gefahr', 'unfall'] })); break;
+      }
       m.push({ label: 'Sicherungsfahrzeug vor Ort', ok: secured, w: 3 });
       m.push(...gantryMeasures(inc, { close: inc.blocks, limit: 100 }));
       rep();
@@ -220,6 +261,12 @@ function measures(inc) {
         m.push({ label: `SB ${g.id}: Tempo ≤ 100`, ok: g.limit > 0 && g.limit <= 100, w: 1, g: g.id });
       } else m.push({ label: 'Keine Schilderbrücke vor dem Stauende', ok: true, w: 0 });
       if (stauLen(inc) >= 3) rep();
+      break;
+    }
+    case 'baustelle': {
+      m.push(...gantryMeasures(inc, { close: inc.blocks, limit: 80, warn: ['baustelle'], closeW: 3, maxDist: 5 }));
+      if (inc.data.detour) m.push(detourMeasure(inc, inc.data.detour));
+      rep(1);
       break;
     }
     case 'wartung': {
@@ -275,7 +322,7 @@ function stepIncidents(dtH) {
           addLog('warn', `#${inc.id}: Fahrzeuge geborgen. Trümmer/Betriebsstoffe auf ${inc.blocks.length} Fahrstreifen – Meisterei muss reinigen.`);
         }
         if (inc.phase === 'Reinigung' && onsite.length) {
-          inc.work -= dtH * HOUR;
+          inc.work -= dtH * HOUR * workRate(onsite);
           if (inc.work <= 0) endIncident(inc, 'Unfallstelle geräumt und gereinigt');
         }
         break;
@@ -287,7 +334,7 @@ function stepIncidents(dtH) {
       case 'gegenstand':
         if (onsite.length) {
           inc.phase = 'Räumung läuft';
-          inc.work -= dtH * HOUR;
+          inc.work -= dtH * HOUR * workRate(onsite);
           if (inc.work <= 0) endIncident(inc, 'Fahrbahn geräumt');
         }
         break;
@@ -317,9 +364,13 @@ function stepIncidents(dtH) {
       }
       case 'wartung':
         if (inc.phase === 'Arbeiten') {
-          inc.work -= dtH * HOUR;
-          if (inc.work <= 0) endIncident(inc, 'Wartungsarbeiten abgeschlossen');
+          inc.work -= dtH * HOUR * workRate(onsite);
+          if (inc.work <= 0) { G.roadCond[Math.floor(inc.km)] = Math.min(100, G.roadCond[Math.floor(inc.km)] + 8); endIncident(inc, 'Wartungsarbeiten abgeschlossen'); }
         }
+        break;
+      case 'baustelle':
+        inc.work -= dtH * HOUR;
+        if (inc.work <= 0) { finishProject(inc); endIncident(inc, 'Baustelle abgeschlossen, Fahrbahn wieder frei'); }
         break;
     }
   }
@@ -336,6 +387,7 @@ function endIncident(inc, why) {
   let pts = Math.round(base * (avg * 1.4 - 0.4));
   if (inc.type === 'stau' && stauLen(inc) < 2 && inc.data.maxLen < 2) pts = Math.max(0, Math.round(pts / 2));
   G.stats.handled++;
+  if (G.today) G.today.handled++;
   addLog('good', `#${inc.id} beendet: ${why}. Maßnahmen-Erfüllung ${Math.round(avg * 100)} %.`);
   addScore(pts, `${INC_TYPES[inc.type].name} #${inc.id}`);
   // Fahrzeuge zurück
@@ -363,7 +415,8 @@ function stepRisk(dtH) {
     let rate = 0;
     switch (inc.type) {
       case 'unfall': rate = inc.phase === 'Reinigung' ? 0.08 : 0.25; break;
-      case 'panne': rate = inc.data.shoulder ? 0.02 : 0.18; break;
+      case 'panne': rate = inc.data.shoulder ? (tsfAt(inc.d, inc.km) && G.tsf[tsfAt(inc.d, inc.km).id].open ? 0.5 : 0.02) : 0.18; break;
+      case 'baustelle': rate = 0.15; break;
       case 'wild': rate = 0.3; break;
       case 'gegenstand': rate = 0.25; break;
       case 'stau': rate = 0.12 * clamp(stauLen(inc) / 2, 0.5, 2); break;
@@ -410,7 +463,7 @@ function stepRisk(dtH) {
   const avgRisk = wsum / Math.max(1, load * 1500);
   const rates = {
     unfall: 0.22 * load * avgRisk,
-    panne: 0.4 * load * (1 + backlogFactor()),
+    panne: 0.4 * load * (1 + backlogFactor()) * (1 + (60 - G.roadCond.reduce((x, y) => x + y, 0) / 40) / 120),
     wild: 0.22 * (daylight(G.time) < 0.6 ? 2.5 : 0.5),
     gegenstand: 0.2 * load,
     falschfahrer: 0.025 * (isNight(G.time) ? 2 : 0.6),
@@ -440,13 +493,14 @@ function stepRisk(dtH) {
     }
     // nicht direkt auf bestehenden Ereignissen
     if (activeIncidents().some((i) => i.d === d && Math.abs(i.km - km) < 0.8 && i.type !== 'stau' && i.type !== 'glaette' && i.type !== 'nebel')) continue;
-    createIncident(type, { d, km });
+    spawnIncident(type, { d, km });
   }
   // Glätte-Ereignisse je Richtung
   const anyGlatt = G.road.some((r) => r.glatt);
   if (anyGlatt) for (let d = 0; d < 2; d++) {
     if (!activeIncidents().some((i) => i.type === 'glaette' && i.d === d)) {
       const km = G.road.findIndex((r) => r.glatt) + 0.5;
+      if (!iceDetected()) continue;
       createIncident('glaette', { d, km });
     }
   }
@@ -457,7 +511,9 @@ function stepRisk(dtH) {
       const jk = pick(JOB_KINDS);
       const d = rndInt(0, 1);
       let km;
-      do { km = Math.round(rnd(1, 39) * 10) / 10; } while (inTunnel(km) || inWorks(km));
+      let best = null;
+      for (let t = 0; t < 3; t++) { let k; do { k = Math.round(rnd(1, 39) * 10) / 10; } while (inTunnel(k) || inWorks(k)); if (best == null || G.roadCond[Math.floor(k)] < G.roadCond[Math.floor(best)]) best = k; }
+      km = best;
       createIncident('wartung', { d, km, job: jk });
     }
   }
@@ -509,6 +565,7 @@ function gantryJustified(g, mode) {
     if (inc.type === 'glaette') { if (mode !== 'close' && glatteGantries(g.d).includes(g)) return true; continue; }
     if (inc.type === 'stau') { if (mode === 'close' || inc.d !== g.d) continue; }
     if (inc.type === 'wartung' && inc.phase !== 'Arbeiten' && inc.phase !== 'Anfahrt') continue;
+    if (inc.hidden && mode !== 'close') continue;
     if (inc.d !== g.d) continue;
     let km = inc.km;
     if (inc.type === 'falschfahrer') { const a = ahead(g.d, g.km, km); if (a >= -1 && a <= 10) return true; continue; }
@@ -575,6 +632,7 @@ function reportText(inc, cancel) {
     case 'nebel': return `${NET.road} zwischen ${junctionName(19)} und ${junctionName(28)} in beiden Richtungen Sichtbehinderung durch Nebel, Sichtweite unter 50 Meter.`;
     case 'glaette': return `${head}: Gefahr durch Glätte. Bitte fahren Sie besonders vorsichtig.`;
     case 'stau': return `${head}: ${stauText(inc)}, ${sectionText(inc.d, cellMid(inc.d, inc.data.head))}.`;
+    case 'baustelle': return `${head} zwischen km ${inc.data.from} und km ${inc.data.to}: Baustelle, ${inc.data.lanesClosed >= 3 ? 'Vollsperrung, bitte Umleitung nutzen' : inc.data.lanesClosed + ' Fahrstreifen gesperrt'}.`;
     default: return `${head}: Behinderung bei ${fmtKm(inc.km)}.`;
   }
 }
@@ -584,10 +642,12 @@ function sendReport(inc) {
   inc.report.sent = true;
   inc.report.at = G.time;
   G.stats.reports++;
+  if (G.today) G.today.reports++;
   G.radio.unshift({ t: G.time, text: reportText(inc) });
   if (G.radio.length > 40) G.radio.length = 40;
   addLog('info', `📻 Verkehrsmeldung #${inc.id} gesendet.`);
   if (inc.type === 'falschfahrer' && G.time - inc.since < 3 * MIN) addScore(20, 'schnelle Falschfahrer-Warnung');
+  if (inc.type === 'falschfahrer' && G.time - inc.since <= 1 * MIN) unlock('geist');
 }
 function cancelReport(inc) {
   if (!inc.report.sent) return;
