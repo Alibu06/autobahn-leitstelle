@@ -71,6 +71,17 @@ function surfaceAt(km) {
   return { cover, treated: treated && !inTunnel(km), glatt: r.glatt, wet: r.wet };
 }
 
+// Farben mischen (Hex oder rgb(), damit man Mischungen weiter mischen kann)
+function parseCol(c) {
+  if (c[0] === '#') return [1, 3, 5].map((i) => parseInt(c.substr(i, 2), 16));
+  return c.slice(c.indexOf('(') + 1, -1).split(',').map(Number);
+}
+function mixRGB(a, b, t) {
+  const pa = parseCol(a), pb = parseCol(b);
+  t = Math.max(0, Math.min(1, t));
+  return `rgb(${pa.map((v, i) => Math.round(v + (pb[i] - v) * t)).join(',')})`;
+}
+
 // ---------- Setup ----------
 function mapInit(cv) {
   MAP.cv = cv; MAP.ctx = cv.getContext('2d');
@@ -342,7 +353,7 @@ function drawTop(ctx, now) {
   const light = daylight(G.time);
   const blink = Math.floor(now / 450) % 2 === 0, blinkF = Math.floor(now / 230) % 2 === 0;
   const hits = MAP.hits;
-  const mix = (a, b, t) => { const pa = [1, 3, 5].map((i) => parseInt(a.substr(i, 2), 16)), pb = [1, 3, 5].map((i) => parseInt(b.substr(i, 2), 16)); return `rgb(${pa.map((v, i) => Math.round(v + (pb[i] - v) * t)).join(',')})`; };
+  const mix = mixRGB;
   // Gelände: Schnee (nachts dunkelblau, tags hell)
   ctx.fillStyle = mix('#1c2430', '#c9d2dc', light * 0.85); ctx.fillRect(0, 0, W, H);
   // Schneestruktur + Bäume (deterministisch je 25 m)
@@ -380,11 +391,12 @@ function drawTop(ctx, now) {
     }
   }
   // Fahrbahn je 50 m mit Zustand
-  for (let km = Math.max(0, Math.floor(k0 * 20) / 20); km < Math.min(40, k1); km += 0.05) {
+  for (let i = Math.max(0, Math.floor(k0 * 20)); i / 20 < Math.min(40, k1); i++) {
+    const km = i / 20;
     const s = surfaceAt(km + 0.025);
     const xa = x(km), xb = x(km + 0.05) + 1;
     let base = inTunnel(km) ? '#2a2d33' : s.glatt ? '#1f2a36' : s.treated ? '#17191d' : s.wet > 0.4 ? '#1d2025' : '#23272e';
-    let road = mix(base, mix('#3a4554', '#e9eef4', light * 0.9), s.cover * 0.92);
+    let road = mix(base, mix('#7a8597', '#e9eef4', light * 0.9), s.cover * 0.92);
     ctx.fillStyle = road;
     ctx.fillRect(xa, Lo.roadTop, xb - xa, 3 * lane + sh);
     ctx.fillRect(xa, yMed + med, xb - xa, 3 * lane + sh);
@@ -399,11 +411,12 @@ function drawTop(ctx, now) {
     // Reifenspuren im Schnee
     if (s.cover > 0.25) {
       ctx.strokeStyle = `rgba(40,48,58,${0.25 + s.cover * 0.35})`; ctx.lineWidth = Math.max(1, lane * 0.12);
-      for (const d of [0, 1]) for (let l = 0; l < 3; l++) { const c = G.cells[d][cellOf(d, km + 0.02)]; if (c.k < 1 && s.cover > 0.8) continue; const yy = Lo.laneY(d, l); ctx.beginPath(); ctx.moveTo(xa, yy - lane * 0.22); ctx.lineTo(xb, yy - lane * 0.22); ctx.moveTo(xa, yy + lane * 0.22); ctx.lineTo(xb, yy + lane * 0.22); ctx.stroke(); }
+      ctx.lineWidth = Math.max(1.5, lane * 0.16);
+      for (const d of [0, 1]) for (let l = 0; l < baseLanes(km + 0.025); l++) { const c = G.cells[d][cellOf(d, km + 0.02)]; const kl = c.k / Math.max(1, c.lanes); ctx.strokeStyle = `rgba(55,64,76,${clamp((0.12 + kl / 40) * s.cover - (l === 0 ? 0.05 : 0), 0.06, 0.5)})`; const yy = Lo.laneY(d, l); ctx.fillStyle = ctx.strokeStyle; const ra = Math.round(xa), rb = Math.round(x(km + 0.05)), tw = ctx.lineWidth; ctx.fillRect(ra, yy - lane * 0.22 - tw / 2, rb - ra, tw); ctx.fillRect(ra, yy + lane * 0.22 - tw / 2, rb - ra, tw); }
     }
     // Baustelle Feldkirch / Tunnel: 3. Fahrstreifen nicht vorhanden
     if (baseLanes(km + 0.025) < 3) {
-      for (const d of [0, 1]) { const yy = Lo.laneY(d, 2); ctx.fillStyle = inTunnel(km) ? '#14161a' : mix('#3a4554', '#d7dee6', light * 0.8); ctx.fillRect(xa, yy - lane / 2, xb - xa, lane + (d === 0 ? sh : -sh) * 0); ctx.fillRect(xa, d === 0 ? yy + lane / 2 : yy - lane / 2 - sh, xb - xa, sh); }
+      for (const d of [0, 1]) { const yy = Lo.laneY(d, 2); ctx.fillStyle = inTunnel(km) ? '#14161a' : mix('#6b7686', '#d7dee6', light * 0.8); ctx.fillRect(xa, yy - lane / 2, xb - xa, lane + (d === 0 ? sh : -sh) * 0); ctx.fillRect(xa, d === 0 ? yy + lane / 2 : yy - lane / 2 - sh, xb - xa, sh); }
     }
     // Markierungen (verschwinden unter Schnee)
     const mAlpha = 1 - s.cover * 0.95;
@@ -413,8 +426,8 @@ function drawTop(ctx, now) {
       for (const d of [0, 1]) {
         const n = baseLanes(km + 0.025);
         const yIn = d === 1 ? yMed : yMed + med, yOut = d === 1 ? yMed - n * lane : yMed + med + n * lane;
-        ctx.fillRect(xa, yIn - 0.7, xb - xa, 1.4); ctx.fillRect(xa, yOut - 0.7, xb - xa, 1.4);
-        for (let l = 1; l < n; l++) { const yy = d === 1 ? yMed - l * lane : yMed + med + l * lane; const seg = Math.floor(km * 1000 / 12) % 3 === 0; if (seg) ctx.fillRect(xa, yy - 0.6, xb - xa, 1.2); }
+        ctx.fillRect(xa, yIn - 0.7, xb - xa - 1, 1.4); ctx.fillRect(xa, yOut - 0.7, xb - xa - 1, 1.4);
+        for (let l = 1; l < n; l++) { const yy = d === 1 ? yMed - l * lane : yMed + med + l * lane; for (let m = Math.ceil(km * 1000 / 18) * 18; m < km * 1000 + 50; m += 18) ctx.fillRect(x(m / 1000), yy - 0.6, Math.max(1, x((m + 6) / 1000) - x(m / 1000)), 1.2); }
       }
       ctx.globalAlpha = 1;
     }
@@ -556,6 +569,14 @@ function drawTop(ctx, now) {
       else if (g.limit) { const r = Math.min(bw, s) / 2 - 1; ctx.strokeStyle = '#ff3b30'; ctx.lineWidth = Math.max(1, r * 0.22); ctx.beginPath(); ctx.arc(xx, yy, r, 0, 7); ctx.stroke(); if (r > 5) { ctx.fillStyle = '#fff'; ctx.font = `700 ${Math.max(6, r * 0.95)}px ${FONT}`; ctx.textAlign = 'center'; ctx.fillText(String(g.limit), xx, yy + r * 0.35); } }
     }
     if (g.warn) {
+      // Warnanzeige (rotes Dreieck) auf der Brücke über dem Seitenstreifen bzw. außen daneben
+      const hasTsf = !!tsfAt(d, g.km + (d === 0 ? 0.2 : -0.2));
+      const wyc = hasTsf ? (d === 0 ? Lo.roadBot + sh * 0.55 : Lo.roadTop - sh * 0.55) : Lo.shY(d);
+      const ws = Math.max(9, sh - 3);
+      ctx.fillStyle = '#000'; ctx.fillRect(xx - ws / 2, wyc - ws / 2, ws, ws);
+      ctx.strokeStyle = '#ff3b30'; ctx.lineWidth = Math.max(1.2, ws * 0.1); ctx.lineJoin = 'round';
+      ctx.beginPath(); ctx.moveTo(xx, wyc - ws * 0.36); ctx.lineTo(xx + ws * 0.38, wyc + ws * 0.32); ctx.lineTo(xx - ws * 0.38, wyc + ws * 0.32); ctx.closePath(); ctx.stroke();
+      ctx.fillStyle = '#ffc800'; ctx.font = `800 ${Math.max(6, ws * 0.42)}px ${FONT}`; ctx.textAlign = 'center'; ctx.fillText(g.warn === 'glaette' ? '❄' : '!', xx, wyc + ws * 0.24);
       const wy = d === 0 ? Lo.roadBot + 6 : Lo.roadTop - 22;
       ctx.font = `800 ${clamp(lane * 0.4, 7, 9)}px ${FONT}`;
       const txt = WARNINGS[g.warn].label.toUpperCase(), tw = ctx.measureText(txt).width + 8;
